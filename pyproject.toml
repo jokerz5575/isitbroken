@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "One command that tells you which of your side projects are actually broken — not just dirty."
 readme = "README.md"
 license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.11"
 keywords = ["git", "monorepo", "cli", "testing", "dependencies", "health", "audit"]
 classifiers = [

@@ -67,7 +67,7 @@ def _add_scan_args(parser: argparse.ArgumentParser, default_path: str | None) ->
         type=float,
         default=120,
         metavar="S",
-        help="whole-scan timeout in seconds (default: 120)",
+        help="per-check timeout in seconds (default: 120)",
     )
     parser.add_argument(
         "--attention",

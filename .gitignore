@@ -9,3 +9,6 @@ htmlcov/
 dist/
 build/
 *.egg-info/
+
+# internal planning — not published
+PLAN.md

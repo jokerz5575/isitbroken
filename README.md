@@ -9,12 +9,11 @@ have uncommitted changes. Local-first, cached, parallel. No daemon, no account, 
 ```
 $ isitbroken ~/code
 
-  REPO        BRANCH   GIT        TESTS     DEPS              GAPS              AGE    STATUS
-  clean-app   main     clean      1 passed  no known vulns    complete          <1d    ✓ ok
-  dirty-api   main     ●3 ↑1      1 passed  no Python deps    missing: readme   <1d    ⚠ warn
-  old-tool    main     no remote  1 failed  19 vulnerabilities missing: readme  120d   ✗ fail
-                                       stale 120d
-3 repos · 1 ✓ ok · 1 ⚠ warn · 1 ✗ fail                       (exit code 1)
+  REPO        BRANCH   GIT                       TESTS      DEPS                       GAPS                        AGE   STATUS
+  clean-app   main     clean                     1 passed   no known vulnerabilities   complete                    <1d   ✓ ok
+  dirty-api   main     ●3 ↑1                     1 passed   no Python deps detected    missing: readme, license    <1d   ⚠ warn
+  old-tool    main     ●3 no remote stale 120d   1 failed   19 vulnerabilities         missing: readme, license   120d   ✗ fail
+3 repos · 1 ✓ ok · 1 ⚠ warn · 1 ✗ fail                                          (exit code 1)
 ```
 
 `old-tool`'s tests fail and its pinned `requests==2.19.0` carries 19 known
