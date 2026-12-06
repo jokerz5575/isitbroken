@@ -234,3 +234,31 @@ def test_outdated_uses_venv_pip_output(make_repo, monkeypatch):
     result = check._outdated(Repo(path=repo, name=repo.name))
     assert result == ["Rich"]
     assert captured == [str(pip)]
+
+
+def test_pip_audit_found_next_to_interpreter(tmp_path, monkeypatch):
+    """venv installs put pip-audit beside the isitbroken script, often off $PATH."""
+    from isitbroken.checks.deps import DepsCheck as RealDeps
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake = bin_dir / "pip-audit"
+    fake.write_text("#!/bin/sh\n")
+    fake.chmod(0o755)
+    monkeypatch.setattr("isitbroken.checks.deps.sys.executable", str(bin_dir / "python"))
+    monkeypatch.setattr("shutil.which", lambda name: None)  # not on PATH
+
+    assert RealDeps()._pip_audit_cmd() == str(fake)
+    assert RealDeps()._pip_audit_available() is True
+
+
+def test_pip_audit_missing_everywhere(tmp_path, monkeypatch):
+    from isitbroken.checks.deps import DepsCheck as RealDeps
+
+    bin_dir = tmp_path / "empty-bin"
+    bin_dir.mkdir()
+    monkeypatch.setattr("isitbroken.checks.deps.sys.executable", str(bin_dir / "python"))
+    monkeypatch.setattr("shutil.which", lambda name: None)
+
+    assert RealDeps()._pip_audit_cmd() is None
+    assert RealDeps()._pip_audit_available() is False

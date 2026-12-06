@@ -6,10 +6,32 @@
 still **work** — running their test suites and dependency audits — not just which ones
 have uncommitted changes. Local-first, cached, parallel. No daemon, no account, no GUI.
 
+```
+$ isitbroken ~/code
+
+  REPO        BRANCH   GIT        TESTS     DEPS              GAPS              AGE    STATUS
+  clean-app   main     clean      1 passed  no known vulns    complete          <1d    ✓ ok
+  dirty-api   main     ●3 ↑1      1 passed  no Python deps    missing: readme   <1d    ⚠ warn
+  old-tool    main     no remote  1 failed  19 vulnerabilities missing: readme  120d   ✗ fail
+                                       stale 120d
+3 repos · 1 ✓ ok · 1 ⚠ warn · 1 ✗ fail                       (exit code 1)
+```
+
+`old-tool`'s tests fail and its pinned `requests==2.19.0` carries 19 known
+CVEs — it's broken, and nothing about its git status alone would have told you.
+
 ## Status
 
-Early development — **milestone 3** (deps + gaps checks) done.
+Early development — **milestone 4** (packaging + CI prep) done.
 Not yet published to PyPI.
+
+## Install
+
+```bash
+uv tool install isitbroken   # once published to PyPI
+# or from source:
+uv sync --dev && uv run isitbroken .
+```
 
 ## Usage
 
@@ -33,16 +55,31 @@ isitbroken --no-cache ~/code     # re-run everything, ignore cache
 | `deps` | pip-audit vulnerabilities (cached by requirements content) + outdated packages in the repo venv | ✅ done |
 | `gaps` | missing README / LICENSE / tests | ✅ done |
 
+A repo with no detected test suite reports `skip`, not `ok` — "nothing checked"
+isn't the same as "verified working".
+
+### Caching
+
+Test results are cached in SQLite (`~/.cache/isitbroken/cache.sqlite3`) keyed by
+commit hash + dependency-manifest mtimes + worktree fingerprint: any edit to
+tracked content or untracked source files invalidates the verdict, so a stale
+pass can never mask a real failure. Dependency audits cache on requirements-file
+content. Unchanged repos re-report instantly; `--no-cache` forces a full re-run.
+
 Exit codes: `0` healthy (or only warnings), `1` something failed/errored
 (`--strict`: warnings also fail), `2` usage error.
 
 ## Development
 
 ```bash
-uv sync --dev      # install deps
-uv run pytest      # run the test suite
+uv sync --dev        # install deps
+uv run pytest        # run the test suite (54 tests)
 uv run isitbroken .  # dogfood on this repo
+uv build             # build sdist + wheel (twine check passes)
 ```
+
+CI runs tests on Python 3.11–3.13 and dogfoods the tool on itself
+(`.github/workflows/ci.yml`, active once the GitHub repo exists).
 
 ## License
 

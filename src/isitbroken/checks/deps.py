@@ -11,6 +11,7 @@ import hashlib
 import json
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 from ..cache import Cache
@@ -79,8 +80,21 @@ class DepsCheck(Check):
 
     # -- vulnerability audit ----------------------------------------------
 
+    def _pip_audit_cmd(self) -> str | None:
+        """Locate pip-audit: prefer the sibling of the running interpreter.
+
+        `uv tool install` / venv installs put pip-audit in the same bin dir
+        as the isitbroken script, but that dir is not necessarily on $PATH.
+        """
+        # no .resolve(): venv pythons are symlinks to a base interpreter,
+        # and the sibling console scripts live next to the venv path
+        sibling = Path(sys.executable).parent / "pip-audit"
+        if sibling.exists():
+            return str(sibling)
+        return shutil.which("pip-audit")
+
     def _pip_audit_available(self) -> bool:
-        return shutil.which("pip-audit") is not None
+        return self._pip_audit_cmd() is not None
 
     def _cached_audit(self, repo: Repo, req: Path) -> list[str] | None:
         key = hashlib.sha256(CACHE_VERSION.encode() + b"\0" + req.read_bytes()).hexdigest()
@@ -98,8 +112,11 @@ class DepsCheck(Check):
         return vulns
 
     def _audit(self, req: Path) -> list[str]:
+        cmd = self._pip_audit_cmd()
+        if cmd is None:  # guarded by _pip_audit_available, but be safe
+            raise AuditError("pip-audit not installed")
         proc = self._run(
-            "pip-audit",
+            cmd,
             "-r",
             str(req),
             "--format",
