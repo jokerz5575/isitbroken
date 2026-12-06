@@ -8,7 +8,7 @@ have uncommitted changes. Local-first, cached, parallel. No daemon, no account, 
 
 ## Status
 
-Early development — **milestone 2** (test-running check with caching) done.
+Early development — **milestone 3** (deps + gaps checks) done.
 Not yet published to PyPI.
 
 ## Usage
@@ -18,7 +18,9 @@ isitbroken ~/code                # scan a folder
 isitbroken doctor --json ~/code  # machine-readable output
 isitbroken check ~/code/myrepo   # single repo
 isitbroken --strict ~/code       # exit 1 on warnings too (cron/hooks)
-isitbroken --no-tests ~/code     # git health only, don't run suites
+isitbroken --attention ~/code    # only repos that need attention
+isitbroken --no-tests ~/code     # don't run test suites
+isitbroken --no-deps ~/code      # skip the network dependency audit
 isitbroken --no-cache ~/code     # re-run everything, ignore cache
 ```
 
@@ -28,8 +30,8 @@ isitbroken --no-cache ~/code     # re-run everything, ignore cache
 |--------|---------|--------|
 | `git`  | dirty / unpushed / behind / stale (>30d) / no remote | ✅ done |
 | `tests`| runs pytest/tox/make test per repo, cached by commit hash + deps mtime + worktree fingerprint | ✅ done |
-| `deps` | pip-audit vulnerabilities + outdated packages | ⏳ milestone 3 |
-| `gaps` | missing README / LICENSE / tests dir | ⏳ milestone 3 |
+| `deps` | pip-audit vulnerabilities (cached by requirements content) + outdated packages in the repo venv | ✅ done |
+| `gaps` | missing README / LICENSE / tests | ✅ done |
 
 Exit codes: `0` healthy (or only warnings), `1` something failed/errored
 (`--strict`: warnings also fail), `2` usage error.

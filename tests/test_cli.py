@@ -19,6 +19,12 @@ def test_json_scan(tmp_path, make_repo, capsys):
     )
     git(a, "remote", "add", "origin", str(remote))
     git(a, "push", "-qu", "origin", "main")
+    (a / "README.md").write_text("# aaa\n")
+    (a / "LICENSE").write_text("Apache-2.0\n")
+    (a / "tests").mkdir()  # declared but empty -> tests check skips
+    git(a, "add", ".")
+    git(a, "commit", "-qm", "docs")
+    git(a, "push", "-q")
     b = make_repo("bbb")
     (b / "file.txt").write_text("dirty\n")
     rc = main(["--json", str(tmp_path)])  # flag-first normalization
@@ -26,11 +32,13 @@ def test_json_scan(tmp_path, make_repo, capsys):
     assert rc == 0  # warn only, no failures
     assert data["tool"] == "isitbroken"
     assert data["summary"]["total"] == 2
-    assert data["summary"]["warn"] == 1  # bbb: dirty
-    assert data["summary"]["skip"] == 1  # aaa: clean but no tests detected
+    assert data["summary"]["warn"] == 1  # bbb: dirty + gaps
+    assert data["summary"]["skip"] == 1  # aaa: clean, complete, but no tests
     assert [r["name"] for r in data["repos"]] == ["aaa", "bbb"]
     assert data["repos"][0]["status"] == "skip"
     assert data["repos"][1]["status"] == "warn"
+    check_names = [c["name"] for c in data["repos"][0]["checks"]]
+    assert check_names == ["git", "tests", "deps", "gaps"]
 
 
 def test_table_output(tmp_path, make_repo, capsys):
@@ -76,4 +84,46 @@ def test_no_tests_flag_skips_suite(tmp_path, make_repo, capsys):
     data = _json.loads(capsys.readouterr().out)
     assert rc == 0  # failing suite never ran
     check_names = [c["name"] for c in data["repos"][0]["checks"]]
-    assert check_names == ["git"]
+    assert check_names == ["git", "deps", "gaps"]
+
+
+def test_attention_filters_healthy_repos(tmp_path, make_repo, capsys):
+    a = make_repo("healthy")
+    remote = tmp_path / "healthy-remote.git"
+    subprocess.run(
+        ["git", "init", "-q", "--bare", str(remote)],
+        check=True,
+        env={**os.environ, **GIT_ENV},
+    )
+    git(a, "remote", "add", "origin", str(remote))
+    (a / "README.md").write_text("hi\n")
+    (a / "LICENSE").write_text("x\n")
+    (a / "tests").mkdir()
+    git(a, "add", ".")
+    git(a, "commit", "-qm", "docs")
+    git(a, "push", "-qu", "origin", "main")
+    b = make_repo("sick")
+    (b / "file.txt").write_text("dirty\n")
+    rc = main(["doctor", "--attention", "--json", str(tmp_path)])
+    data = json.loads(capsys.readouterr().out)
+    assert rc == 0
+    # healthy (pass/skip overall) is filtered; only the dirty repo survives
+    assert [r["name"] for r in data["repos"]] == ["sick"]
+
+
+def test_attention_keeps_errors(tmp_path, make_repo, capsys):
+    """ERROR ranks highest but sorts after 'warn' as a string — must not be dropped."""
+    from isitbroken.checks.base import Status
+
+    assert Status.ERROR.rank >= Status.WARN.rank
+    repo = make_repo("err")
+    # replace .git with a broken gitfile -> git status fails -> ERROR result
+    import shutil
+
+    shutil.rmtree(repo / ".git")
+    (repo / ".git").write_text("gitdir: /nonexistent/path\n")
+    rc = main(["doctor", "--attention", "--json", str(tmp_path)])
+    data = json.loads(capsys.readouterr().out)
+    statuses = [c["status"] for r in data["repos"] for c in r["checks"]]
+    assert "error" in statuses  # git check errored, repo still shown
+    assert rc == 1

@@ -8,7 +8,7 @@ from pathlib import Path
 
 from . import __version__
 from .cache import Cache
-from .checks import GitCheck, TestsCheck
+from .checks import DepsCheck, GapsCheck, GitCheck, TestsCheck
 from .checks.base import Status
 from .discover import discover
 from .render import render_json, render_table
@@ -70,9 +70,19 @@ def _add_scan_args(parser: argparse.ArgumentParser, default_path: str | None) ->
         help="whole-scan timeout in seconds (default: 120)",
     )
     parser.add_argument(
+        "--attention",
+        action="store_true",
+        help="only show repos that need attention (warn/fail/error)",
+    )
+    parser.add_argument(
         "--no-tests",
         action="store_true",
-        help="skip running test suites (git check only)",
+        help="skip running test suites",
+    )
+    parser.add_argument(
+        "--no-deps",
+        action="store_true",
+        help="skip the dependency audit (pip-audit / outdated)",
     )
     parser.add_argument(
         "--no-cache",
@@ -109,7 +119,14 @@ def main(argv: list[str] | None = None) -> int:
     if not args.no_tests:
         cache = None if args.no_cache else Cache()
         checks.append(TestsCheck(cache=cache, timeout=args.timeout))
+    if not args.no_deps:
+        # deps audit hits the network; share the same cache file, separate keys
+        checks.append(DepsCheck(cache=None if args.no_cache else Cache()))
+    checks.append(GapsCheck())
     reports = run_all(repos, checks, jobs=args.jobs, timeout=args.timeout)
+
+    if args.attention:
+        reports = [r for r in reports if r.status.rank >= Status.WARN.rank]
 
     if args.json:
         print(render_json(reports, root=str(path.resolve())))

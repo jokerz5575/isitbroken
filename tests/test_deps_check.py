@@ -1,0 +1,236 @@
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+from isitbroken.cache import Cache
+from isitbroken.checks import DepsCheck
+from isitbroken.checks.base import Repo, Status
+from isitbroken.checks.deps import _vuln_names
+
+
+class FakeDeps(DepsCheck):
+    """DepsCheck with the network seams stubbed out."""
+
+    def __init__(
+        self,
+        *,
+        vulns: list[str] | None = None,
+        audit_error: Exception | None = None,
+        outdated: list[str] | None = None,
+        pip_audit: bool = True,
+        cache: Cache | None = None,
+        audit_calls: list | None = None,
+    ) -> None:
+        super().__init__(cache=cache)
+        self._vulns = vulns
+        self._audit_error = audit_error
+        self._outdated_list = outdated
+        self._pip_audit = pip_audit
+        self.audit_calls = audit_calls if audit_calls is not None else []
+
+    def _pip_audit_available(self) -> bool:
+        return self._pip_audit
+
+    def _audit(self, req: Path) -> list[str]:
+        self.audit_calls.append(req)
+        if self._audit_error is not None:
+            raise self._audit_error
+        return list(self._vulns or [])
+
+    def _outdated(self, repo: Repo) -> list[str] | None:
+        return None if self._outdated_list is None else list(self._outdated_list)
+
+
+def run_check(path, **kwargs) -> object:
+    return FakeDeps(**kwargs).run(Repo(path=path, name=path.name))
+
+
+def test_no_deps_anywhere_skips(make_repo):
+    repo = make_repo("empty")
+    assert run_check(repo).status is Status.SKIP
+
+
+def test_venv_only_project_with_nothing_outdated_passes(make_repo):
+    repo = make_repo("venv-ok")
+    (repo / ".venv" / "bin").mkdir(parents=True)
+    result = run_check(repo, outdated=[])
+    assert result.status is Status.PASS
+    assert result.details["outdated"] == 0
+
+
+def test_clean_audit_passes(make_repo):
+    repo = make_repo("audited")
+    (repo / "requirements.txt").write_text("rich==15.0.0\n")
+    result = run_check(repo, vulns=[])
+    assert result.status is Status.PASS
+    assert result.summary == "no known vulnerabilities"
+    assert result.details["requirements"] == "requirements.txt"
+
+
+def test_vulnerabilities_fail(make_repo):
+    repo = make_repo("vuln")
+    (repo / "requirements.txt").write_text("requests==2.19.0\n")
+    result = run_check(repo, vulns=["requests: CVE-2018-18074"])
+    assert result.status is Status.FAIL
+    assert result.summary == "1 vulnerabilities"
+    assert result.details["vulnerabilities"] == ["requests: CVE-2018-18074"]
+
+
+def test_vulnerabilities_beat_outdated(make_repo):
+    repo = make_repo("both")
+    (repo / "requirements.txt").write_text("requests==2.19.0\n")
+    result = run_check(repo, vulns=["requests: CVE-1"], outdated=["rich"])
+    assert result.status is Status.FAIL
+
+
+def test_missing_pip_audit_skips(make_repo):
+    repo = make_repo("no-tool")
+    (repo / "requirements.txt").write_text("rich\n")
+    result = run_check(repo, pip_audit=False)
+    assert result.status is Status.SKIP
+    assert result.summary == "pip-audit not installed"
+
+
+def test_outdated_warns(make_repo):
+    repo = make_repo("stale-deps")
+    (repo / ".venv" / "bin").mkdir(parents=True)
+    result = run_check(repo, outdated=["rich", "pip"])
+    assert result.status is Status.WARN
+    assert result.summary == "2 outdated"
+    assert result.details["outdated"] == 2
+
+
+def test_audit_error_with_outdated_warns(make_repo):
+    from isitbroken.checks.deps import AuditError
+
+    repo = make_repo("err")
+    (repo / "requirements.txt").write_text("???not-a-req\n")
+    (repo / ".venv" / "bin").mkdir(parents=True)
+    result = run_check(
+        repo, audit_error=AuditError("pip-audit failed: bad req"), outdated=["rich"]
+    )
+    assert result.status is Status.WARN
+    assert result.details["audit_skipped"] == "pip-audit failed: bad req"
+
+
+def test_audit_error_alone_skips(make_repo):
+    from isitbroken.checks.deps import AuditError
+
+    repo = make_repo("err-only")
+    (repo / "requirements.txt").write_text("x\n")
+    result = run_check(repo, audit_error=AuditError("pip-audit failed: boom"))
+    assert result.status is Status.SKIP
+    assert "pip-audit failed" in result.summary
+
+
+def test_audit_cached_across_runs(make_repo, tmp_path):
+    repo = make_repo("cached-deps")
+    (repo / "requirements.txt").write_text("rich==15.0.0\n")
+    cache = Cache(tmp_path / "cache.sqlite3")
+    calls: list = []
+
+    first = run_check(repo, vulns=[], cache=cache, audit_calls=calls)
+    assert first.status is Status.PASS
+    assert len(calls) == 1
+
+    second = run_check(repo, vulns=["should-not-be-used"], cache=cache, audit_calls=calls)
+    assert second.status is Status.PASS  # served from cache, _audit not called
+    assert len(calls) == 1
+
+
+def test_editing_requirements_invalidates_audit_cache(make_repo, tmp_path):
+    repo = make_repo("edited-deps")
+    req = repo / "requirements.txt"
+    req.write_text("rich==15.0.0\n")
+    cache = Cache(tmp_path / "cache.sqlite3")
+    calls: list = []
+
+    run_check(repo, vulns=[], cache=cache, audit_calls=calls)
+    req.write_text("rich==15.0.0\nrequests==2.19.0\n")
+    run_check(repo, vulns=["requests: CVE-1"], cache=cache, audit_calls=calls)
+    assert len(calls) == 2
+
+
+def test_vuln_names_parses_new_shape():
+    payload = {
+        "dependencies": [
+            {
+                "name": "requests",
+                "vulnerabilities": [
+                    {"id": "CVE-2018-18074", "aliases": ["GHSA-x84v-xcm2-8pfy"]},
+                    {"id": None, "aliases": ["PYSEC-123"]},
+                ],
+            },
+            {"name": "rich", "vulnerabilities": []},
+        ]
+    }
+    assert _vuln_names(payload) == [
+        "requests: CVE-2018-18074",
+        "requests: PYSEC-123",
+    ]
+
+
+def test_vuln_names_parses_old_list_shape():
+    payload = [
+        {"name": "django", "vulnerabilities": [{"id": "CVE-2020-9402"}]},
+    ]
+    assert _vuln_names(payload) == ["django: CVE-2020-9402"]
+
+
+def test_vuln_names_parses_real_pip_audit_shape():
+    """Real pip-audit output uses the 'vulns' key inside each dependency."""
+    payload = {
+        "dependencies": [
+            {
+                "name": "requests",
+                "version": "2.19.0",
+                "vulns": [
+                    {
+                        "id": "PYSEC-2018-28",
+                        "aliases": ["CVE-2018-18074"],
+                        "description": "...",
+                    },
+                    {"id": "PYSEC-2018-28", "aliases": ["CVE-2018-18074"]},
+                ],
+            },
+            {"name": "chardet", "version": "3.0.4", "vulns": []},
+        ],
+        "fixes": [],
+    }
+    # duplicate PYSEC ids collapse to one label per dep/id
+    assert _vuln_names(payload) == ["requests: PYSEC-2018-28"]
+
+
+def test_vuln_names_dedupes():
+    payload = [
+        {
+            "name": "django",
+            "vulnerabilities": [
+                {"id": "CVE-1", "aliases": []},
+                {"id": "CVE-1", "aliases": []},
+            ],
+        }
+    ]
+    assert _vuln_names(payload) == ["django: CVE-1"]
+
+
+def test_outdated_uses_venv_pip_output(make_repo, monkeypatch):
+    """The real _outdated parses `pip list --outdated --format=json`."""
+    repo = make_repo("venv-real")
+    pip = repo / ".venv" / "bin" / "pip"
+    pip.parent.mkdir(parents=True)
+    pip.write_text("#!/bin/sh\necho '[{\"name\": \"Rich\"}]'\n")
+    pip.chmod(0o755)
+
+    captured: list[str] = []
+
+    def fake_run(*cmd, cwd=None):
+        captured.append(cmd[0])
+        return subprocess.CompletedProcess(cmd, 0, stdout='[{"name": "Rich"}]', stderr="")
+
+    check = DepsCheck()
+    monkeypatch.setattr(check, "_run", fake_run)
+    result = check._outdated(Repo(path=repo, name=repo.name))
+    assert result == ["Rich"]
+    assert captured == [str(pip)]
