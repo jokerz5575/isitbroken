@@ -7,7 +7,8 @@ import sys
 from pathlib import Path
 
 from . import __version__
-from .checks import GitCheck
+from .cache import Cache
+from .checks import GitCheck, TestsCheck
 from .checks.base import Status
 from .discover import discover
 from .render import render_json, render_table
@@ -68,6 +69,16 @@ def _add_scan_args(parser: argparse.ArgumentParser, default_path: str | None) ->
         metavar="S",
         help="whole-scan timeout in seconds (default: 120)",
     )
+    parser.add_argument(
+        "--no-tests",
+        action="store_true",
+        help="skip running test suites (git check only)",
+    )
+    parser.add_argument(
+        "--no-cache",
+        action="store_true",
+        help="ignore the result cache and re-run everything",
+    )
 
 
 def _normalize_argv(argv: list[str]) -> list[str]:
@@ -94,7 +105,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"no git repositories found under {path}", file=sys.stderr)
         return 0
 
-    checks = [GitCheck(stale_days=args.stale_days)]
+    checks: list = [GitCheck(stale_days=args.stale_days)]
+    if not args.no_tests:
+        cache = None if args.no_cache else Cache()
+        checks.append(TestsCheck(cache=cache, timeout=args.timeout))
     reports = run_all(repos, checks, jobs=args.jobs, timeout=args.timeout)
 
     if args.json:

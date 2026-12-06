@@ -8,7 +8,7 @@ have uncommitted changes. Local-first, cached, parallel. No daemon, no account, 
 
 ## Status
 
-Early development — **milestone 1** (scaffold + git health check) done.
+Early development — **milestone 2** (test-running check with caching) done.
 Not yet published to PyPI.
 
 ## Usage
@@ -18,6 +18,8 @@ isitbroken ~/code                # scan a folder
 isitbroken doctor --json ~/code  # machine-readable output
 isitbroken check ~/code/myrepo   # single repo
 isitbroken --strict ~/code       # exit 1 on warnings too (cron/hooks)
+isitbroken --no-tests ~/code     # git health only, don't run suites
+isitbroken --no-cache ~/code     # re-run everything, ignore cache
 ```
 
 ### Checks
@@ -25,7 +27,7 @@ isitbroken --strict ~/code       # exit 1 on warnings too (cron/hooks)
 | Check  | Reports | Status |
 |--------|---------|--------|
 | `git`  | dirty / unpushed / behind / stale (>30d) / no remote | ✅ done |
-| `tests`| runs pytest per repo, cached by commit hash + deps mtime | ⏳ milestone 2 |
+| `tests`| runs pytest/tox/make test per repo, cached by commit hash + deps mtime + worktree fingerprint | ✅ done |
 | `deps` | pip-audit vulnerabilities + outdated packages | ⏳ milestone 3 |
 | `gaps` | missing README / LICENSE / tests dir | ⏳ milestone 3 |
 

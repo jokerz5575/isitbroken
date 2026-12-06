@@ -1,0 +1,265 @@
+"""Run each repo's test suite — cached so unchanged repos are instant.
+
+The cache key is (commit hash, deps mtime, worktree fingerprint): any edit
+to tracked content, untracked source files, or dependency manifests
+invalidates it, so a stale pass can never mask a real failure.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import subprocess
+import sys
+import time
+from itertools import islice
+from pathlib import Path
+
+from ..cache import Cache
+from .base import Check, CheckResult, Repo, Status
+
+# Bump when run commands or result semantics change (invalidates all cache).
+CACHE_VERSION = "tests-v1"
+
+# Manifests whose mtime participates in the cache key.
+DEPS_FILES = (
+    "uv.lock",
+    "poetry.lock",
+    "Pipfile.lock",
+    "requirements.txt",
+    "requirements-dev.txt",
+    "pyproject.toml",
+    "setup.py",
+    "setup.cfg",
+    "tox.ini",
+)
+
+# Test-run artifacts that must not perturb the worktree fingerprint.
+ARTIFACT_DIRS = frozenset(
+    {"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox", ".nox"}
+)
+ARTIFACT_SUFFIXES = (".pyc", ".pyo")
+
+TEST_TIMEOUT = 120.0
+_COUNT_RE = re.compile(r"(\d+)\s+(passed|failed|errors?|skipped|xfailed|xpassed)")
+_PYTEST_MISSING = "No module named pytest"
+
+
+class TestsCheck(Check):
+    """Detect and run a repo's declared test suite (tox / make test / pytest)."""
+
+    name = "tests"
+    __test__ = False  # not a pytest test class
+
+    def __init__(self, cache: Cache | None = None, timeout: float = TEST_TIMEOUT) -> None:
+        self.cache = cache
+        self.timeout = timeout
+
+    def run(self, repo: Repo) -> CheckResult:
+        commit = self._head(repo)
+        if commit is None:
+            # Unborn repo: no key to cache on; detection is cheap anyway.
+            return self._detect_and_run(repo)
+
+        key = self._cache_key(repo, commit)
+        if self.cache is not None:
+            hit = self.cache.get(str(repo.path), key)
+            if hit is not None:
+                return CheckResult(
+                    self.name,
+                    Status(hit.status),
+                    hit.summary,
+                    {**hit.details, "cached": True},
+                )
+
+        result = self._detect_and_run(repo)
+        if self.cache is not None:
+            self.cache.put(
+                str(repo.path), key, result.status.value, result.summary, result.details
+            )
+        return result
+
+    # -- suite detection ---------------------------------------------------
+
+    def _detect(self, root: Path) -> tuple[str, list[str]] | None:
+        if (root / "tox.ini").exists():
+            return "tox", ["tox"]
+        makefile = next(
+            (root / n for n in ("Makefile", "makefile", "GNUmakefile") if (root / n).is_file()),
+            None,
+        )
+        if makefile is not None and _make_test_target(makefile):
+            return "make", ["make", "test"]
+        if _pytest_detectable(root):
+            return "pytest", [
+                *_pytest_python(root),
+                "-m",
+                "pytest",
+                "-q",
+                "--tb=no",
+                "-p",
+                "no:cacheprovider",
+            ]
+        return None
+
+    def _detect_and_run(self, repo: Repo) -> CheckResult:
+        started = time.monotonic()
+        plan = self._detect(repo.path)
+        if plan is None:
+            return CheckResult(self.name, Status.SKIP, "no tests detected", {"cached": False})
+        runner, cmd = plan
+        details: dict = {"runner": runner, "cached": False}
+
+        try:
+            proc = subprocess.run(
+                cmd,
+                cwd=repo.path,
+                capture_output=True,
+                text=True,
+                errors="replace",
+                timeout=self.timeout,
+            )
+        except FileNotFoundError:
+            return CheckResult(
+                self.name, Status.WARN, f"{runner} not installed", details
+            )
+        except subprocess.TimeoutExpired:
+            details["timeout"] = True
+            return CheckResult(
+                self.name,
+                Status.FAIL,
+                f"timed out after {self.timeout:g}s",
+                details,
+            )
+        except OSError as exc:
+            return CheckResult(
+                self.name, Status.ERROR, f"cannot run {runner}: {exc}"[:160], details
+            )
+
+        output = (proc.stdout or "") + (proc.stderr or "")
+        details.update(
+            exit_code=proc.returncode,
+            duration_s=round(time.monotonic() - started, 2),
+            output_tail=output[-4000:],
+        )
+        if runner == "pytest" and _PYTEST_MISSING in output:
+            return CheckResult(self.name, Status.WARN, "pytest not installed", details)
+        if proc.returncode == 0:
+            return CheckResult(self.name, Status.PASS, _counts(output) or "passed", details)
+        return CheckResult(
+            self.name,
+            Status.FAIL,
+            _counts(output) or f"failed (exit {proc.returncode})",
+            details,
+        )
+
+    # -- cache key ---------------------------------------------------------
+
+    def _head(self, repo: Repo) -> str | None:
+        proc = subprocess.run(
+            ["git", "-C", str(repo.path), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        return proc.stdout.strip() if proc.returncode == 0 else None
+
+    def _cache_key(self, repo: Repo, commit: str) -> str:
+        digest = hashlib.sha256()
+        digest.update(
+            f"{CACHE_VERSION}\0{commit}\0{self._deps_mtime(repo.path)}\0".encode()
+        )
+        digest.update(self._fingerprint(repo).encode())
+        return digest.hexdigest()
+
+    @staticmethod
+    def _deps_mtime(root: Path) -> int:
+        newest = 0
+        for name in DEPS_FILES:
+            try:
+                newest = max(newest, int((root / name).stat().st_mtime))
+            except OSError:
+                continue
+        return newest
+
+    @staticmethod
+    def _fingerprint(repo: Repo) -> str:
+        """Hash of tracked changes + untracked source files (path/size/mtime)."""
+        digest = hashlib.sha256()
+        diff = subprocess.run(
+            ["git", "-C", str(repo.path), "diff", "HEAD", "--no-ext-diff", "--no-color"],
+            capture_output=True,
+            timeout=15,
+        )
+        if diff.returncode == 0:
+            digest.update(diff.stdout)
+        others = subprocess.run(
+            ["git", "-C", str(repo.path), "ls-files", "--others", "--exclude-standard", "-z"],
+            capture_output=True,
+            timeout=15,
+        )
+        if others.returncode == 0:
+            for raw in sorted(others.stdout.split(b"\0")):
+                if not raw:
+                    continue
+                rel = os.fsdecode(raw)
+                parts = Path(rel).parts
+                if any(p in ARTIFACT_DIRS for p in parts):
+                    continue
+                if rel.endswith(ARTIFACT_SUFFIXES):
+                    continue
+                try:
+                    stat = (repo.path / rel).stat()
+                except OSError:
+                    continue
+                digest.update(f"{rel}\0{stat.st_size}\0{stat.st_mtime_ns}\0".encode())
+        return digest.hexdigest()
+
+
+# -- detection helpers ------------------------------------------------------
+
+
+def _make_test_target(path: Path) -> bool:
+    try:
+        text = path.read_text(errors="replace")
+    except OSError:
+        return False
+    return any(re.match(r"^[ \t]*test[ \t]*::?", line) for line in text.splitlines())
+
+
+def _pytest_detectable(root: Path) -> bool:
+    if (root / "pytest.ini").exists() or (root / "conftest.py").exists():
+        return True
+    pyproject = root / "pyproject.toml"
+    if pyproject.is_file() and "[tool.pytest" in pyproject.read_text(errors="replace"):
+        return True
+    setup_cfg = root / "setup.cfg"
+    if setup_cfg.is_file() and "[tool:pytest]" in setup_cfg.read_text(errors="replace"):
+        return True
+    for pattern in ("test_*.py", "*_test.py"):
+        if any(root.glob(pattern)):
+            return True
+        for dirname in ("tests", "test"):
+            directory = root / dirname
+            if directory.is_dir() and any(islice(directory.rglob(pattern), 5)):
+                return True
+    return False
+
+
+def _pytest_python(root: Path) -> list[str]:
+    for candidate in (root / ".venv/bin/python", root / ".venv/bin/python3"):
+        if candidate.exists():
+            return [str(candidate)]
+    return [sys.executable]
+
+
+def _counts(output: str) -> str:
+    """Extract '3 failed, 10 passed' style counts from the tail of the output."""
+    found = _COUNT_RE.findall(output[-2000:])
+    parts: list[str] = []
+    for number, label in found:
+        item = f"{number} {label}"
+        if item not in parts:
+            parts.append(item)
+    return ", ".join(parts)
