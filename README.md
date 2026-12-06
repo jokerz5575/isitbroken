@@ -1,10 +1,12 @@
 # isitbroken
 
-> One command that tells you which of your side projects are actually broken — not just dirty.
+I have a couple dozen side projects in one folder and no idea which of them
+still work. Finding out meant going through them one at a time — do the tests
+pass, are there vulnerable dependencies, is there uncommitted work sitting
+around? The multi-repo tools out there only read git state: they tell you a
+project is dirty, not that it's broken.
 
-`isitbroken` scans a folder of git repositories and reports which projects actually
-still **work** — running their test suites and dependency audits — not just which ones
-have uncommitted changes. Local-first, cached, parallel. No daemon, no account, no GUI.
+`isitbroken` runs those checks across the whole folder in one command.
 
 ```
 $ isitbroken ~/code
@@ -17,12 +19,30 @@ $ isitbroken ~/code
 ```
 
 `old-tool`'s tests fail and its pinned `requests==2.19.0` carries 19 known
-CVEs — it's broken, and nothing about its git status alone would have told you.
+CVEs — nothing in its git status would have told you.
 
-## Status
+---
 
-**0.1.0 alpha published** — [pypi.org/project/isitbroken](https://pypi.org/project/isitbroken/).
-Early development; feedback welcome via [GitHub issues](https://github.com/jokerz5575/isitbroken/issues).
+## What it does
+
+Run `isitbroken ~/code` and you get a line per repo: what git thinks of it,
+whether the tests pass, what the dependency audit turned up, and what the
+project is missing.
+
+- **git** — dirty, unpushed, behind, stale (no commit in 30 days), no remote.
+- **tests** — runs the suite for real: pytest, or tox / `make test` if that's
+  what the repo uses.
+- **deps** — pip-audit for known CVEs plus outdated packages in the repo's own
+  venv. Reads `requirements.txt`, or pyproject/Pipfile/poetry when there isn't
+  one.
+- **gaps** — missing README, LICENSE, or tests.
+
+A repo with no test suite reports `skip`, not `ok` — "nothing checked" isn't
+the same as "verified working". A fresh clone whose dependencies aren't
+installed reports `deps not installed (missing X)` instead of a failure,
+because it isn't one.
+
+---
 
 ## Install
 
@@ -48,29 +68,21 @@ isitbroken --jobs 4 ~/code       # parallel workers (default: auto)
 isitbroken --timeout 60 ~/code   # per-check timeout in seconds (default: 120)
 ```
 
-### Checks
-
-| Check  | Reports | Status |
-|--------|---------|--------|
-| `git`  | dirty / unpushed / behind / stale (>30d) / no remote | ✅ done |
-| `tests`| runs pytest/tox/make test per repo, cached by commit hash + deps mtime + worktree fingerprint; `deps not installed` and `no tests collected` are warns, not failures | ✅ done |
-| `deps` | pip-audit vulnerabilities (`requirements.txt`, or project mode: pyproject/Pipfile/poetry) + outdated packages in the repo venv, cached by manifest content | ✅ done |
-| `gaps` | missing README / LICENSE / test files | ✅ done |
-
-A repo with no detected test suite reports `skip`, not `ok` — "nothing checked"
-isn't the same as "verified working". A fresh clone whose dependencies aren't
-installed reports `deps not installed (missing X)` instead of a bogus failure.
-
-### Caching
-
-Test results are cached in SQLite (`~/.cache/isitbroken/cache.sqlite3`) keyed by
-commit hash + dependency-manifest mtimes + worktree fingerprint: any edit to
-tracked content or untracked source files invalidates the verdict, so a stale
-pass can never mask a real failure. Dependency audits cache on requirements-file
-content. Unchanged repos re-report instantly; `--no-cache` forces a full re-run.
-
 Exit codes: `0` healthy (or only warnings), `1` something failed/errored
 (`--strict`: warnings also fail), `2` usage error.
+
+---
+
+## Caching
+
+Everything is local — no daemon, no account, no telemetry. Test results cache
+in SQLite (`~/.cache/isitbroken/cache.sqlite3`) keyed by commit hash +
+dependency-manifest mtimes + worktree fingerprint, so any edit to tracked
+content or untracked source files throws the old verdict away: a stale pass
+can't mask a real failure. Dependency audits cache on requirements-file
+content. Unchanged repos re-report instantly; `--no-cache` forces a full run.
+
+---
 
 ## Development
 
@@ -81,9 +93,13 @@ uv run isitbroken .  # dogfood on this repo
 uv build             # build sdist + wheel (twine check passes)
 ```
 
-CI runs tests on Python 3.11–3.13 and dogfoods the tool on itself
-(`.github/workflows/ci.yml`, active once the GitHub repo exists).
+CI runs tests on Python 3.11–3.13 and scans this repo with itself.
+Bug reports: [github.com/jokerz5575/isitbroken/issues](https://github.com/jokerz5575/isitbroken/issues).
+
+---
 
 ## License
 
-Apache 2.0 — see [LICENSE](LICENSE).
+Apache 2.0 — see [LICENSE](https://github.com/jokerz5575/isitbroken/blob/main/LICENSE)
+and [NOTICE](https://github.com/jokerz5575/isitbroken/blob/main/NOTICE).
+Copyright 2026 Schmidt Peter Daniel.
