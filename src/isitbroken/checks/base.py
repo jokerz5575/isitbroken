@@ -1,0 +1,84 @@
+"""Check plugin contract: every check is a small class returning a CheckResult."""
+
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
+from enum import StrEnum
+from pathlib import Path
+
+
+class Status(StrEnum):
+    """Outcome of a single check. Severity ordering lives in `rank`."""
+
+    PASS = "pass"
+    SKIP = "skip"
+    WARN = "warn"
+    FAIL = "fail"
+    ERROR = "error"
+
+    @property
+    def rank(self) -> int:
+        return _RANK[self]
+
+
+_RANK = {
+    Status.PASS: 0,
+    Status.SKIP: 1,
+    Status.WARN: 2,
+    Status.FAIL: 3,
+    Status.ERROR: 4,
+}
+
+
+@dataclass(slots=True)
+class CheckResult:
+    name: str
+    status: Status
+    summary: str = ""
+    details: dict = field(default_factory=dict)
+
+
+def worst(results: list[CheckResult]) -> Status:
+    """The most severe status among results (PASS when there are none)."""
+    if not results:
+        return Status.PASS
+    return max((r.status for r in results), key=lambda s: s.rank)
+
+
+@dataclass(slots=True, frozen=True)
+class Repo:
+    path: Path
+    name: str
+
+
+@dataclass(slots=True)
+class RepoReport:
+    repo: Repo
+    results: list[CheckResult]
+
+    @property
+    def status(self) -> Status:
+        return worst(self.results)
+
+    def get(self, name: str) -> CheckResult | None:
+        for result in self.results:
+            if result.name == name:
+                return result
+        return None
+
+    @property
+    def branch(self) -> str:
+        git = self.get("git")
+        if git is not None:
+            return str(git.details.get("branch") or "—")
+        return "—"
+
+
+class Check(ABC):
+    """Inspect one repo and report a CheckResult. Implementations must not raise."""
+
+    name: str = "check"
+
+    @abstractmethod
+    def run(self, repo: Repo) -> CheckResult: ...

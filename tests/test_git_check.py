@@ -1,0 +1,103 @@
+from __future__ import annotations
+
+import os
+import subprocess
+
+from conftest import GIT_ENV, git
+
+from isitbroken.checks import GitCheck
+from isitbroken.checks.base import Repo, Status
+
+
+def run_check(path, stale_days: int = 30):
+    return GitCheck(stale_days=stale_days).run(Repo(path=path, name=path.name))
+
+
+def test_clean_repo_passes(make_repo, tmp_path):
+    repo = make_repo("clean")
+    remote = tmp_path / "clean-remote.git"
+    subprocess.run(
+        ["git", "init", "-q", "--bare", str(remote)],
+        check=True,
+        env={**os.environ, **GIT_ENV},
+    )
+    git(repo, "remote", "add", "origin", str(remote))
+    git(repo, "push", "-qu", "origin", "main")
+    result = run_check(repo)
+    assert result.status is Status.PASS
+    assert result.summary == "clean"
+    assert result.details["branch"] == "main"
+    assert result.details["dirty"] == 0
+    assert result.details["stale"] is False
+    assert result.details["age_days"] < 1
+
+
+def test_dirty_repo_warns(make_repo):
+    repo = make_repo("dirty")
+    (repo / "file.txt").write_text("changed\n")
+    (repo / "new.txt").write_text("?\n")
+    result = run_check(repo)
+    assert result.status is Status.WARN
+    assert result.details["dirty"] == 2
+    assert "\u25cf2" in result.summary
+
+
+def test_stale_repo_warns(make_repo):
+    repo = make_repo("old", age_days=90)
+    result = run_check(repo, stale_days=30)
+    assert result.status is Status.WARN
+    assert result.details["stale"] is True
+    assert result.details["age_days"] > 89
+    assert "stale" in result.summary
+
+
+def test_fresh_repo_not_stale(make_repo):
+    repo = make_repo("fresh", age_days=5)
+    result = run_check(repo, stale_days=30)
+    assert result.details["stale"] is False
+
+
+def test_no_remote_warns(make_repo):
+    repo = make_repo("lonely")
+    result = run_check(repo)
+    assert result.details["has_remote"] is False
+    assert "no remote" in result.summary
+
+
+def test_ahead_of_remote(make_repo, tmp_path):
+    repo = make_repo("ahead")
+    remote = tmp_path / "remote.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True, env={**os.environ, **GIT_ENV})
+
+    git(repo, "remote", "add", "origin", str(remote))
+    git(repo, "push", "-qu", "origin", "main")
+    (repo / "file.txt").write_text("more\n")
+    git(repo, "commit", "-qam", "second")
+    result = run_check(repo)
+    assert result.details["ahead"] == 1
+    assert "\u21911" in result.summary
+
+
+def test_behind_remote(make_repo, tmp_path):
+    repo = make_repo("behind")
+    remote = tmp_path / "remote.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True, env={**os.environ, **GIT_ENV})
+
+    git(repo, "remote", "add", "origin", str(remote))
+    git(repo, "push", "-qu", "origin", "main")
+    # second commit exists only on the remote -> local is behind by one
+    (repo / "file.txt").write_text("remote-side\n")
+    git(repo, "commit", "-qam", "second")
+    git(repo, "push", "-q")
+    git(repo, "reset", "--hard", "HEAD~1")
+    result = run_check(repo)
+    assert result.details["behind"] == 1
+    assert "\u21931" in result.summary
+
+
+def test_unborn_repo_warns(make_repo):
+    repo = make_repo("unborn", commit=False)
+    result = run_check(repo)
+    assert result.status is Status.WARN
+    assert "no commits" in result.summary
+    assert result.details["age_days"] is None

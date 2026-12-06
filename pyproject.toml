@@ -1,0 +1,22 @@
+[project]
+name = "isitbroken"
+version = "0.1.0"
+description = "One command that tells you which of your side projects are actually broken — not just dirty."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.11"
+dependencies = [
+    "rich>=15.0.0",
+]
+
+[project.scripts]
+isitbroken = "isitbroken.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.13.13,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
