@@ -352,3 +352,50 @@ def test_setup_py_only_error_is_translated(make_repo):
     result = ErrDeps().run(Repo(path=repo, name=repo.name))  # must not raise
     assert result.status is Status.SKIP
     assert "cannot read setup.py-only" in result.summary
+
+
+def test_pyproject_without_project_section_is_translated(make_repo):
+    """Monorepo root pyprojects (tool config only) get a readable message,
+    not pip-audit's raw 'ERROR:pip_audit._cli:...' logger line."""
+    from isitbroken.checks.deps import DepsCheck as RealDeps
+
+    class NoProjectDeps(RealDeps):
+        def _pip_audit_cmd(self) -> str | None:
+            return "pip-audit"
+
+        def _run(self, *cmd: str, cwd) -> subprocess.CompletedProcess:
+            return subprocess.CompletedProcess(
+                cmd,
+                1,
+                stdout="",
+                stderr=(
+                    "ERROR:pip_audit._cli:pyproject file /x/pyproject.toml "
+                    "does not contain `project` section\n"
+                ),
+            )
+
+    repo = make_repo("monorepo-root")
+    (repo / "pyproject.toml").write_text("[tool.ruff]\nline-length = 100\n")
+    result = NoProjectDeps().run(Repo(path=repo, name=repo.name))
+    assert result.status is Status.SKIP
+    assert result.summary == "pip-audit failed: pyproject.toml has no [project] section"
+    assert "ERROR:pip_audit" not in result.summary  # logger prefix stripped
+
+
+def test_generic_audit_error_strips_logger_prefix(make_repo):
+    from isitbroken.checks.deps import DepsCheck as RealDeps
+
+    class GenericErr(RealDeps):
+        def _pip_audit_cmd(self) -> str | None:
+            return "pip-audit"
+
+        def _run(self, *cmd: str, cwd) -> subprocess.CompletedProcess:
+            return subprocess.CompletedProcess(
+                cmd, 1, stdout="", stderr="ERROR:pip_audit._cli:some odd failure\n"
+            )
+
+    repo = make_repo("generic-err")
+    (repo / "requirements.txt").write_text("rich\n")
+    result = GenericErr().run(Repo(path=repo, name=repo.name))
+    assert result.status is Status.SKIP
+    assert result.summary == "pip-audit failed: some odd failure"

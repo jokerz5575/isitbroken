@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -22,6 +23,9 @@ from .base import Check, CheckResult, Repo, Status
 # Bump whenever key derivation or result semantics change.
 # v3: multi-manifest key (pyproject/Pipfile/poetry included), audited-count
 CACHE_VERSION = "deps-v3"
+
+# pip-audit logs failures as "ERROR:pip_audit._cli:<message>"
+_LOGGER_PREFIX = re.compile(r"^ERROR:pip_audit\.\w+:")
 
 # Files that declare dependencies, in the order they are preferred.
 MANIFESTS = (
@@ -171,10 +175,14 @@ class DepsCheck(Check):
             payload = json.loads(proc.stdout)
         except json.JSONDecodeError:
             err = (proc.stderr or proc.stdout or "no output").strip()
-            first = err.splitlines()[0][:100] if err else "no output"
+            first = err.splitlines()[0] if err else "no output"
+            first = _LOGGER_PREFIX.sub("", first).strip()  # ERROR:pip_audit._cli:
             if "find a supported project file" in err:
                 first = f"pip-audit cannot read {primary.name}-only projects"
-            raise AuditError(f"pip-audit failed: {first}") from None
+            elif "does not contain" in first and "project" in first:
+                # tool-config-only root pyproject (monorepos, hatch workspaces)
+                first = "pyproject.toml has no [project] section"
+            raise AuditError(f"pip-audit failed: {first[:100]}") from None
         names, audited = _vuln_names(payload)
         return names, audited
 

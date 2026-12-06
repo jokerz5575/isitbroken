@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 from datetime import datetime, timezone
 
@@ -54,25 +55,51 @@ def _check_names(reports: list[RepoReport]) -> list[str]:
     return names
 
 
-def render_table(reports: list[RepoReport], *, title: str | None = None) -> None:
-    console = Console()
+def render_table(
+    reports: list[RepoReport], *, title: str | None = None, width: int | None = None
+) -> None:
+    """Print the rich table; auto-selects compact layout on narrow terminals.
+
+    The full 8-column table is only used when it *measures* to fit — otherwise
+    rows would be ellipsis-crushed. `width` overrides terminal detection (tests).
+    """
+    console = Console(width=width) if width else Console()
+    full = _build_full(reports, title)
+    if _measure(full) <= console.width:
+        console.print(full)
+    else:
+        console.print(_build_compact(reports, title, console.width))
+    console.print(_summary_line(reports))
+
+
+def _measure(table: Table) -> int:
+    """Exact rendered width of a table when nothing wraps (no ANSI codes)."""
+    buf = io.StringIO()
+    probe = Console(width=10_000, file=buf, color_system=None)
+    probe.print(table)
+    return max((len(line) for line in buf.getvalue().splitlines()), default=0)
+
+
+def _age_cell(git) -> str:
+    age_days = git.details.get("age_days") if git else None
+    cell = escape(_age(age_days))
+    if git and git.details.get("stale"):
+        return f"[yellow]{cell}[/]"
+    return cell
+
+
+def _build_full(reports: list[RepoReport], title: str | None) -> Table:
     check_names = _check_names(reports)
 
     table = Table(title=title, box=box.SIMPLE, header_style="bold")
-    table.add_column("REPO", style="cyan", no_wrap=True)
-    table.add_column("BRANCH", overflow="fold")
+    table.add_column("REPO", style="cyan", no_wrap=True, overflow="ellipsis")
+    table.add_column("BRANCH", no_wrap=True, overflow="ellipsis")
     for name in check_names:
-        table.add_column(name.upper())
-    table.add_column("AGE", justify="right")
-    table.add_column("STATUS")
+        table.add_column(name.upper(), no_wrap=True, overflow="ellipsis")
+    table.add_column("AGE", justify="right", no_wrap=True)
+    table.add_column("STATUS", no_wrap=True)
 
     for report in reports:
-        git = report.get("git")
-        age_days = git.details.get("age_days") if git else None
-        age_cell = escape(_age(age_days))
-        if git and git.details.get("stale"):
-            age_cell = f"[yellow]{age_cell}[/]"
-
         cells = []
         for name in check_names:
             result = report.get(name)
@@ -89,12 +116,81 @@ def render_table(reports: list[RepoReport], *, title: str | None = None) -> None
             escape(report.repo.name),
             escape(report.branch),
             *cells,
-            age_cell,
+            _age_cell(report.get("git")),
             status_cell,
         )
+    return table
 
-    console.print(table)
-    console.print(_summary_line(reports))
+
+def _build_compact(
+    reports: list[RepoReport], title: str | None, console_width: int
+) -> Table:
+    """Narrow terminals: REPO · FINDINGS · AGE · STATUS, one line per repo."""
+    # natural widths of the fixed columns — headers included, since rich
+    # counts cell padding *inside* max_width
+    repo_w = max(4, min(26, max((len(r.repo.name) for r in reports), default=4)))
+    age_w = max(
+        3,
+        max(
+            [
+                len(_age(r.get("git").details.get("age_days") if r.get("git") else None))
+                for r in reports
+            ]
+            or [3],
+        ),
+    )
+    status_w = max(
+        6,
+        max((len(f"{GLYPH[r.status]} {LABEL[r.status]}") for r in reports), default=6),
+    )
+    padding = 2 * 4  # four columns, one space each side
+    edge = 4  # table edge padding + slack so rich never has to squeeze
+
+    def build(findings_w: int) -> Table:
+        table = Table(title=title, box=box.SIMPLE, header_style="bold")
+        table.add_column(
+            "REPO", style="cyan", no_wrap=True, overflow="ellipsis", max_width=repo_w
+        )
+        table.add_column(
+            "FINDINGS", no_wrap=True, overflow="ellipsis", max_width=findings_w
+        )
+        table.add_column("AGE", justify="right", no_wrap=True)
+        table.add_column("STATUS", no_wrap=True)
+
+        for report in reports:
+            # only warn/fail/error rise to the compact view; skips and passes
+            # are one keystroke away in --json or a wider terminal
+            findings = [
+                (r.status, r.summary or GLYPH[r.status])
+                for r in report.results
+                if r.status.rank >= Status.WARN.rank
+            ]
+            if findings:
+                cell = " \u00b7 ".join(
+                    f"[{STYLE[status]}]{escape(text)}[/]" for status, text in findings
+                )
+            else:
+                cell = "[dim]\u2014[/]"
+
+            status = report.status
+            table.add_row(
+                escape(report.repo.name),
+                cell,
+                _age_cell(report.get("git")),
+                f"[{STYLE[status]}]{GLYPH[status]} {LABEL[status]}[/]",
+            )
+        return table
+
+    findings_w = max(
+        30, console_width - repo_w - age_w - status_w - padding - edge
+    )
+    table = build(findings_w)
+    # hand-budgeting is guesswork (rich shrinks proportionally when it must):
+    # measure for real and take the excess out of FINDINGS
+    excess = _measure(table) - console_width
+    if excess > 0:
+        table = build(max(30, findings_w - excess))
+    return table
 
 
 def _summary_line(reports: list[RepoReport]) -> str:
