@@ -5,6 +5,10 @@ Pure file presence — cheap enough to run on every scan, no cache needed.
 
 from __future__ import annotations
 
+import os
+from fnmatch import fnmatch
+
+from ..discover import SKIP_DIRS
 from .base import Check, CheckResult, Repo, Status
 
 README_NAMES = ("README.md", "README.rst", "README.txt", "README", "readme.md")
@@ -16,7 +20,6 @@ LICENSE_NAMES = (
     "COPYING",
     "COPYING.md",
 )
-TEST_DIRS = ("tests", "test")
 TEST_GLOBS = ("test_*.py", "*_test.py")
 
 
@@ -45,6 +48,14 @@ def _any_exists(repo: Repo, names: tuple[str, ...]) -> bool:
 
 
 def _has_tests(repo: Repo) -> bool:
-    if any((repo.path / d).is_dir() for d in TEST_DIRS):
-        return True
-    return any(any(repo.path.glob(pattern)) for pattern in TEST_GLOBS)
+    """True only when actual test *files* exist — an empty tests/ dir doesn't count.
+
+    Walks with SKIP_DIRS pruning so caches/venvs are never searched; matches
+    any common layout (tests/, src/pkg/tests/, flat test_*.py at the root).
+    """
+    for dirpath, dirnames, filenames in os.walk(repo.path, followlinks=False):
+        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+        for filename in filenames:
+            if any(fnmatch(filename, pattern) for pattern in TEST_GLOBS):
+                return True
+    return False

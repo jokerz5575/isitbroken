@@ -39,3 +39,25 @@ def test_empty_dir(tmp_path):
 def test_missing_path_raises(tmp_path):
     with pytest.raises(FileNotFoundError):
         discover([tmp_path / "nope"])
+
+
+def test_symlinked_repo_is_found(tmp_path, make_repo):
+    """os.walk(followlinks=False) never visits symlinked dirs — we check by name."""
+    import os
+
+    target = make_repo("real")
+    link_root = tmp_path / "links"
+    link_root.mkdir()
+    os.symlink(target, link_root / "linked")
+    found = discover([link_root])
+    assert [r.name for r in found] == ["linked"]
+
+
+def test_submodules_inside_repos_are_not_double_counted(tmp_path, make_repo):
+    """A repo is never descended into: .git dirs below it don't create repos."""
+    outer = make_repo("outer")
+    sub = outer / "vendor" / "lib"
+    sub.mkdir(parents=True)
+    (sub / ".git").mkdir()  # fake nested repo / submodule checkout
+    found = discover([tmp_path])
+    assert [r.name for r in found] == ["outer"]

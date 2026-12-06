@@ -55,10 +55,21 @@ def discover(roots: list[Path]) -> list[Repo]:
             continue
         for dirpath, dirnames, _filenames in os.walk(root, followlinks=False):
             current = Path(dirpath)
-            dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
             if (current / ".git").exists():
                 _add(found, seen, current)
-                dirnames[:] = []  # never descend into a repo
+                dirnames[:] = []  # never descend into a repo (submodules, nested clones)
+                continue
+            # current is not a repo: prune junk and catch repo children that
+            # os.walk would skip — notably symlinked repos (followlinks=False)
+            kept: list[str] = []
+            for d in dirnames:
+                if d in SKIP_DIRS:
+                    continue
+                if (current / d / ".git").exists():
+                    _add(found, seen, current / d)
+                else:
+                    kept.append(d)
+            dirnames[:] = kept
     return sorted(found, key=lambda r: r.name.lower())
 
 

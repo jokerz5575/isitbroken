@@ -101,3 +101,45 @@ def test_untracked_source_change_invalidates(make_repo, tmp_path):
     second = run_check(repo, cache=cache)
     assert second.details["cached"] is False
     assert second.status is Status.FAIL
+
+
+def test_missing_dependency_is_warn_not_fail(make_repo):
+    """Fresh clone without `pip install -e .`: collection dies on import."""
+    repo = make_repo("needs-deps")
+    (repo / "test_dep.py").write_text(
+        "import totally_missing_module_xyz\n\ndef test_x():\n    pass\n"
+    )
+    result = run_check(repo)
+    assert result.status is Status.WARN
+    assert "deps not installed" in result.summary
+    assert "totally_missing_module_xyz" in result.summary
+
+
+def test_broken_test_is_still_fail(make_repo):
+    """A plain assertion failure must never be soft-pedalled as WARN."""
+    repo = make_repo("broken-assert")
+    (repo / "test_b.py").write_text("def test_b():\n    assert 1 == 2\n")
+    result = run_check(repo)
+    assert result.status is Status.FAIL
+
+
+def test_suite_timeout_is_fail(make_repo):
+    from isitbroken.checks import TestsCheck
+    from isitbroken.checks.base import Repo
+
+    repo = make_repo("slow")
+    (repo / "test_slow.py").write_text(
+        "import time\n\ndef test_slow():\n    time.sleep(30)\n"
+    )
+    result = TestsCheck(timeout=1.0).run(Repo(path=repo, name=repo.name))
+    assert result.status is Status.FAIL
+    assert "timed out" in result.summary
+
+
+def test_no_tests_collected_is_warn(make_repo):
+    """pytest exit code 5 = nothing collected: not broken, not verified."""
+    repo = make_repo("hollow")
+    (repo / "test_hollow.py").write_text("def helper():\n    return 1\n")
+    result = run_check(repo)
+    assert result.status is Status.WARN
+    assert result.summary == "no tests collected"

@@ -20,7 +20,9 @@ from ..cache import Cache
 from .base import Check, CheckResult, Repo, Status
 
 # Bump when run commands or result semantics change (invalidates all cache).
-CACHE_VERSION = "tests-v1"
+# v2: --tb=short (classification needs exception text), deps-not-installed and
+#     no-tests-collected became WARN instead of FAIL
+CACHE_VERSION = "tests-v2"
 
 # Manifests whose mtime participates in the cache key.
 DEPS_FILES = (
@@ -43,6 +45,7 @@ ARTIFACT_SUFFIXES = (".pyc", ".pyo")
 
 TEST_TIMEOUT = 120.0
 _COUNT_RE = re.compile(r"(\d+)\s+(passed|failed|errors?|skipped|xfailed|xpassed)")
+_MISSING_MODULE_RE = re.compile(r"No module named ['\"]([^'\"]+)['\"]")
 _PYTEST_MISSING = "No module named pytest"
 
 
@@ -97,7 +100,7 @@ class TestsCheck(Check):
                 "-m",
                 "pytest",
                 "-q",
-                "--tb=no",
+                "--tb=short",  # need the exception text to classify failures
                 "-p",
                 "no:cacheprovider",
             ]
@@ -145,8 +148,24 @@ class TestsCheck(Check):
         )
         if runner == "pytest" and _PYTEST_MISSING in output:
             return CheckResult(self.name, Status.WARN, "pytest not installed", details)
+        # A fresh clone whose deps aren't installed dies at collection with
+        # ModuleNotFoundError — that's "can't verify", not "tests are broken".
+        missing = _MISSING_MODULE_RE.search(output)
+        if missing and proc.returncode != 0:
+            module = missing.group(1).split(".")[0]
+            return CheckResult(
+                self.name,
+                Status.WARN,
+                f"deps not installed (missing {module})",
+                details,
+            )
         if proc.returncode == 0:
             return CheckResult(self.name, Status.PASS, _counts(output) or "passed", details)
+        if proc.returncode == 5:
+            # pytest's "no tests collected" — nothing failed, nothing verified
+            return CheckResult(
+                self.name, Status.WARN, "no tests collected", details
+            )
         return CheckResult(
             self.name,
             Status.FAIL,

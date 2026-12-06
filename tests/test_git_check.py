@@ -101,3 +101,33 @@ def test_unborn_repo_warns(make_repo):
     assert result.status is Status.WARN
     assert "no commits" in result.summary
     assert result.details["age_days"] is None
+
+
+def test_git_missing_is_error(make_repo, monkeypatch):
+    import isitbroken.checks.git as git_mod
+
+    repo = make_repo("nogit")  # build the repo BEFORE patching subprocess
+
+    def raise_no_git(*args, **kwargs):
+        raise FileNotFoundError("git")
+
+    monkeypatch.setattr(git_mod.subprocess, "run", raise_no_git)
+    result = run_check(repo)
+    assert result.status is Status.ERROR
+    assert "git not found" in result.summary
+
+
+def test_git_failure_is_error(make_repo, monkeypatch):
+    import subprocess as sp
+
+    import isitbroken.checks.git as git_mod
+
+    repo = make_repo("badgit")
+
+    def fail(*args, **kwargs):
+        return sp.CompletedProcess(args, 128, stdout="", stderr="fatal: oops")
+
+    monkeypatch.setattr(git_mod.subprocess, "run", fail)
+    result = run_check(repo)
+    assert result.status is Status.ERROR
+    assert "fatal: oops" in result.summary

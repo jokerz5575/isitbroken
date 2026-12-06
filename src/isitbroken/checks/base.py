@@ -40,10 +40,18 @@ class CheckResult:
 
 
 def worst(results: list[CheckResult]) -> Status:
-    """The most severe status among results (PASS when there are none)."""
+    """The most severe status among results (PASS when there are none).
+
+    SKIP never outranks a real verdict: a repo with passing tests and one
+    inapplicable check (e.g. no deps to audit) is *ok*, not "skipped".
+    Only when every check skipped is the overall status SKIP.
+    """
     if not results:
         return Status.PASS
-    return max((r.status for r in results), key=lambda s: s.rank)
+    meaningful = [r.status for r in results if r.status is not Status.SKIP]
+    if not meaningful:
+        return Status.SKIP
+    return max(meaningful, key=lambda s: s.rank)
 
 
 @dataclass(slots=True, frozen=True)

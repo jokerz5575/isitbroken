@@ -9,7 +9,7 @@ from pathlib import Path
 from . import __version__
 from .cache import Cache
 from .checks import DepsCheck, GapsCheck, GitCheck, TestsCheck
-from .checks.base import Status
+from .checks.base import Check, Status
 from .discover import discover
 from .render import render_json, render_table
 from .runner import run_all
@@ -104,7 +104,14 @@ def main(argv: list[str] | None = None) -> int:
     raw = list(sys.argv[1:]) if argv is None else list(argv)
     args = build_parser().parse_args(_normalize_argv(raw))
 
+    if (err := _validate(args)) is not None:
+        print(f"error: {err}", file=sys.stderr)
+        return 2
+
     path = Path(args.path).expanduser()
+    if path.exists() and not path.is_dir():
+        print(f"error: not a directory: {path}", file=sys.stderr)
+        return 2
     try:
         repos = discover([path])
     except FileNotFoundError as exc:
@@ -112,18 +119,22 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     if not repos:
-        print(f"no git repositories found under {path}", file=sys.stderr)
+        if args.json:
+            print(render_json([], root=str(path.resolve())))
+        else:
+            print(f"no git repositories found under {path}", file=sys.stderr)
         return 0
 
-    checks: list = [GitCheck(stale_days=args.stale_days)]
+    cache = None if args.no_cache else Cache()  # one store, both checks
+    checks: list[Check] = [GitCheck(stale_days=args.stale_days)]
     if not args.no_tests:
-        cache = None if args.no_cache else Cache()
         checks.append(TestsCheck(cache=cache, timeout=args.timeout))
     if not args.no_deps:
-        # deps audit hits the network; share the same cache file, separate keys
-        checks.append(DepsCheck(cache=None if args.no_cache else Cache()))
+        checks.append(DepsCheck(cache=cache, timeout=args.timeout))
     checks.append(GapsCheck())
-    reports = run_all(repos, checks, jobs=args.jobs, timeout=args.timeout)
+    # batch timeout gets slack over the per-check timeout so checks classify
+    # their own timeouts (FAIL) instead of the runner (ERROR)
+    reports = run_all(repos, checks, jobs=args.jobs, timeout=args.timeout + 10)
 
     if args.attention:
         reports = [r for r in reports if r.status.rank >= Status.WARN.rank]
@@ -136,6 +147,17 @@ def main(argv: list[str] | None = None) -> int:
     failed = any(r.status in (Status.FAIL, Status.ERROR) for r in reports)
     warned = any(r.status is Status.WARN for r in reports)
     return 1 if (failed or (args.strict and warned)) else 0
+
+
+def _validate(args: argparse.Namespace) -> str | None:
+    """Reject hostile/accidental flag values with a usage error (rc=2)."""
+    if args.jobs is not None and args.jobs < 1:
+        return f"--jobs must be >= 1 (got {args.jobs})"
+    if args.timeout <= 0:
+        return f"--timeout must be > 0 (got {args.timeout:g})"
+    if args.stale_days < 0:
+        return f"--stale-days must be >= 0 (got {args.stale_days})"
+    return None
 
 
 if __name__ == "__main__":

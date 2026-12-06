@@ -16,6 +16,7 @@ class FakeDeps(DepsCheck):
         self,
         *,
         vulns: list[str] | None = None,
+        audited: int = 2,
         audit_error: Exception | None = None,
         outdated: list[str] | None = None,
         pip_audit: bool = True,
@@ -24,6 +25,7 @@ class FakeDeps(DepsCheck):
     ) -> None:
         super().__init__(cache=cache)
         self._vulns = vulns
+        self._audited = audited
         self._audit_error = audit_error
         self._outdated_list = outdated
         self._pip_audit = pip_audit
@@ -32,11 +34,11 @@ class FakeDeps(DepsCheck):
     def _pip_audit_available(self) -> bool:
         return self._pip_audit
 
-    def _audit(self, req: Path) -> list[str]:
-        self.audit_calls.append(req)
+    def _audit(self, repo: Repo, manifests: list[Path]) -> tuple[list[str], int]:
+        self.audit_calls.append(manifests[0] if manifests else None)
         if self._audit_error is not None:
             raise self._audit_error
-        return list(self._vulns or [])
+        return list(self._vulns or []), self._audited
 
     def _outdated(self, repo: Repo) -> list[str] | None:
         return None if self._outdated_list is None else list(self._outdated_list)
@@ -65,7 +67,8 @@ def test_clean_audit_passes(make_repo):
     result = run_check(repo, vulns=[])
     assert result.status is Status.PASS
     assert result.summary == "no known vulnerabilities"
-    assert result.details["requirements"] == "requirements.txt"
+    assert result.details["manifest"] == "requirements.txt"
+    assert result.details["audited"] == 2
 
 
 def test_vulnerabilities_fail(make_repo):
@@ -90,6 +93,24 @@ def test_missing_pip_audit_skips(make_repo):
     result = run_check(repo, pip_audit=False)
     assert result.status is Status.SKIP
     assert result.summary == "pip-audit not installed"
+
+
+def test_empty_audit_is_honest_skip(make_repo):
+    """Dynamic-deps projects audit to 0 packages — not 'no known vulnerabilities'."""
+    repo = make_repo("dynamic")
+    (repo / "pyproject.toml").write_text("[project]\nname='x'\n")
+    result = run_check(repo, vulns=[], audited=0)
+    assert result.status is Status.SKIP
+    assert result.summary == "no auditable dependencies"
+
+
+def test_empty_audit_with_outdated_warns(make_repo):
+    repo = make_repo("dynamic-old")
+    (repo / "pyproject.toml").write_text("[project]\nname='x'\n")
+    (repo / ".venv" / "bin").mkdir(parents=True)
+    result = run_check(repo, vulns=[], audited=0, outdated=["rich"])
+    assert result.status is Status.WARN
+    assert result.details["audit_note"] == "no auditable dependencies"
 
 
 def test_outdated_warns(make_repo):
@@ -152,6 +173,44 @@ def test_editing_requirements_invalidates_audit_cache(make_repo, tmp_path):
     assert len(calls) == 2
 
 
+def test_requirements_wins_over_pyproject(make_repo):
+    """requirements.txt is audited with -r; pyproject-only projects use project mode."""
+    seen: list[list[str]] = []
+
+    class CaptureDeps(DepsCheck):
+        def _pip_audit_cmd(self) -> str | None:
+            return "pip-audit"
+
+        def _run(self, *cmd: str, cwd) -> subprocess.CompletedProcess:
+            seen.append(list(cmd))
+            return subprocess.CompletedProcess(cmd, 0, stdout='{"dependencies": []}', stderr="")
+
+    repo = make_repo("both-manifests")
+    (repo / "requirements.txt").write_text("rich\n")
+    (repo / "pyproject.toml").write_text("[project]\nname='x'\n")
+    CaptureDeps().run(Repo(path=repo, name=repo.name))
+    assert "-r" in seen[0]
+    assert str(repo) not in seen[0]  # not project mode
+
+
+def test_pyproject_uses_project_mode(make_repo):
+    seen: list[list[str]] = []
+
+    class CaptureDeps(DepsCheck):
+        def _pip_audit_cmd(self) -> str | None:
+            return "pip-audit"
+
+        def _run(self, *cmd: str, cwd) -> subprocess.CompletedProcess:
+            seen.append(list(cmd))
+            return subprocess.CompletedProcess(cmd, 0, stdout='{"dependencies": []}', stderr="")
+
+    repo = make_repo("pyproject-only")
+    (repo / "pyproject.toml").write_text("[project]\nname='x'\n")
+    CaptureDeps().run(Repo(path=repo, name=repo.name))
+    assert "-r" not in seen[0]
+    assert seen[0][1] == str(repo)  # positional project path
+
+
 def test_vuln_names_parses_new_shape():
     payload = {
         "dependencies": [
@@ -165,17 +224,21 @@ def test_vuln_names_parses_new_shape():
             {"name": "rich", "vulnerabilities": []},
         ]
     }
-    assert _vuln_names(payload) == [
+    names, audited = _vuln_names(payload)
+    assert names == [
         "requests: CVE-2018-18074",
         "requests: PYSEC-123",
     ]
+    assert audited == 2
 
 
 def test_vuln_names_parses_old_list_shape():
     payload = [
         {"name": "django", "vulnerabilities": [{"id": "CVE-2020-9402"}]},
     ]
-    assert _vuln_names(payload) == ["django: CVE-2020-9402"]
+    names, audited = _vuln_names(payload)
+    assert names == ["django: CVE-2020-9402"]
+    assert audited == 1
 
 
 def test_vuln_names_parses_real_pip_audit_shape():
@@ -199,7 +262,9 @@ def test_vuln_names_parses_real_pip_audit_shape():
         "fixes": [],
     }
     # duplicate PYSEC ids collapse to one label per dep/id
-    assert _vuln_names(payload) == ["requests: PYSEC-2018-28"]
+    names, audited = _vuln_names(payload)
+    assert names == ["requests: PYSEC-2018-28"]
+    assert audited == 2
 
 
 def test_vuln_names_dedupes():
@@ -212,7 +277,9 @@ def test_vuln_names_dedupes():
             ],
         }
     ]
-    assert _vuln_names(payload) == ["django: CVE-1"]
+    names, audited = _vuln_names(payload)
+    assert names == ["django: CVE-1"]
+    assert audited == 1
 
 
 def test_outdated_uses_venv_pip_output(make_repo, monkeypatch):
@@ -262,3 +329,26 @@ def test_pip_audit_missing_everywhere(tmp_path, monkeypatch):
 
     assert RealDeps()._pip_audit_cmd() is None
     assert RealDeps()._pip_audit_available() is False
+
+
+def test_setup_py_only_error_is_translated(make_repo):
+    """pip-audit's raw 'find a supported project file' wall of text gets a clear message."""
+    from isitbroken.checks.deps import AuditError
+
+    class ErrDeps(DepsCheck):
+        def _pip_audit_cmd(self) -> str | None:
+            return "pip-audit"
+
+        def _run(self, *cmd: str, cwd) -> subprocess.CompletedProcess:
+            return subprocess.CompletedProcess(
+                cmd,
+                1,
+                stdout="",
+                stderr="ERROR: find a supported project file in /tmp/x",
+            )
+
+    repo = make_repo("setup-only")
+    (repo / "setup.py").write_text("from setuptools import setup\nsetup()\n")
+    result = ErrDeps().run(Repo(path=repo, name=repo.name))  # must not raise
+    assert result.status is Status.SKIP
+    assert "cannot read setup.py-only" in result.summary

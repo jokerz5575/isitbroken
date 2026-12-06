@@ -44,6 +44,9 @@ isitbroken --attention ~/code    # only repos that need attention
 isitbroken --no-tests ~/code     # don't run test suites
 isitbroken --no-deps ~/code      # skip the network dependency audit
 isitbroken --no-cache ~/code     # re-run everything, ignore cache
+isitbroken --stale-days 7 ~/code # staleness threshold (default: 30)
+isitbroken --jobs 4 ~/code       # parallel workers (default: auto)
+isitbroken --timeout 60 ~/code   # per-check timeout in seconds (default: 120)
 ```
 
 ### Checks
@@ -51,12 +54,13 @@ isitbroken --no-cache ~/code     # re-run everything, ignore cache
 | Check  | Reports | Status |
 |--------|---------|--------|
 | `git`  | dirty / unpushed / behind / stale (>30d) / no remote | ✅ done |
-| `tests`| runs pytest/tox/make test per repo, cached by commit hash + deps mtime + worktree fingerprint | ✅ done |
-| `deps` | pip-audit vulnerabilities (cached by requirements content) + outdated packages in the repo venv | ✅ done |
-| `gaps` | missing README / LICENSE / tests | ✅ done |
+| `tests`| runs pytest/tox/make test per repo, cached by commit hash + deps mtime + worktree fingerprint; `deps not installed` and `no tests collected` are warns, not failures | ✅ done |
+| `deps` | pip-audit vulnerabilities (`requirements.txt`, or project mode: pyproject/Pipfile/poetry) + outdated packages in the repo venv, cached by manifest content | ✅ done |
+| `gaps` | missing README / LICENSE / test files | ✅ done |
 
 A repo with no detected test suite reports `skip`, not `ok` — "nothing checked"
-isn't the same as "verified working".
+isn't the same as "verified working". A fresh clone whose dependencies aren't
+installed reports `deps not installed (missing X)` instead of a bogus failure.
 
 ### Caching
 
@@ -73,7 +77,7 @@ Exit codes: `0` healthy (or only warnings), `1` something failed/errored
 
 ```bash
 uv sync --dev        # install deps
-uv run pytest        # run the test suite (54 tests)
+uv run pytest        # run the test suite
 uv run isitbroken .  # dogfood on this repo
 uv build             # build sdist + wheel (twine check passes)
 ```

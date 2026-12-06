@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 
 from conftest import GIT_ENV, git
 
@@ -21,7 +22,8 @@ def test_json_scan(tmp_path, make_repo, capsys):
     git(a, "push", "-qu", "origin", "main")
     (a / "README.md").write_text("# aaa\n")
     (a / "LICENSE").write_text("Apache-2.0\n")
-    (a / "tests").mkdir()  # declared but empty -> tests check skips
+    (a / "tests").mkdir()
+    (a / "tests" / "test_aaa.py").write_text("def test_a():\n    assert True\n")
     git(a, "add", ".")
     git(a, "commit", "-qm", "docs")
     git(a, "push", "-q")
@@ -33,9 +35,9 @@ def test_json_scan(tmp_path, make_repo, capsys):
     assert data["tool"] == "isitbroken"
     assert data["summary"]["total"] == 2
     assert data["summary"]["warn"] == 1  # bbb: dirty + gaps
-    assert data["summary"]["skip"] == 1  # aaa: clean, complete, but no tests
+    assert data["summary"]["pass"] == 1  # aaa: everything checked and fine
     assert [r["name"] for r in data["repos"]] == ["aaa", "bbb"]
-    assert data["repos"][0]["status"] == "skip"
+    assert data["repos"][0]["status"] == "pass"
     assert data["repos"][1]["status"] == "warn"
     check_names = [c["name"] for c in data["repos"][0]["checks"]]
     assert check_names == ["git", "tests", "deps", "gaps"]
@@ -99,6 +101,7 @@ def test_attention_filters_healthy_repos(tmp_path, make_repo, capsys):
     (a / "README.md").write_text("hi\n")
     (a / "LICENSE").write_text("x\n")
     (a / "tests").mkdir()
+    (a / "tests" / "test_h.py").write_text("def test_h():\n    assert True\n")
     git(a, "add", ".")
     git(a, "commit", "-qm", "docs")
     git(a, "push", "-qu", "origin", "main")
@@ -127,3 +130,49 @@ def test_attention_keeps_errors(tmp_path, make_repo, capsys):
     statuses = [c["status"] for r in data["repos"] for c in r["checks"]]
     assert "error" in statuses  # git check errored, repo still shown
     assert rc == 1
+
+
+def test_file_path_is_usage_error(tmp_path, capsys):
+    f = tmp_path / "file.txt"
+    f.write_text("x")
+    assert main([str(f)]) == 2
+    assert "not a directory" in capsys.readouterr().err
+
+
+def test_negative_jobs_is_usage_error(tmp_path, capsys):
+    assert main(["--jobs", "-1", str(tmp_path)]) == 2
+    assert "--jobs must be >= 1" in capsys.readouterr().err
+
+
+def test_zero_jobs_is_usage_error(tmp_path, capsys):
+    assert main(["--jobs", "0", str(tmp_path)]) == 2
+
+
+def test_zero_timeout_is_usage_error(tmp_path, capsys):
+    assert main(["--timeout", "0", str(tmp_path)]) == 2
+    assert "--timeout must be > 0" in capsys.readouterr().err
+
+
+def test_negative_stale_days_is_usage_error(tmp_path, capsys):
+    assert main(["--stale-days", "-1", str(tmp_path)]) == 2
+    assert "--stale-days" in capsys.readouterr().err
+
+
+def test_json_empty_scan_emits_valid_json(tmp_path, capsys):
+    rc = main(["--json", str(tmp_path)])
+    data = json.loads(capsys.readouterr().out)  # must parse, not raise
+    assert rc == 0
+    assert data["summary"]["total"] == 0
+    assert data["repos"] == []
+
+
+def test_python_dash_m_entrypoint():
+    import subprocess
+
+    proc = subprocess.run(
+        [sys.executable, "-m", "isitbroken", "--version"],
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 0
+    assert "isitbroken" in proc.stdout

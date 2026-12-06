@@ -1,8 +1,10 @@
 """Dependency audit: pip-audit vulnerabilities + outdated packages in the repo venv.
 
-The vulnerability result is cached (keyed on requirements file content) so
-repeated scans don't re-hit the OSV database; the outdated scan is local and
-cheap, so it always re-runs.
+Supports requirements.txt (`-r`) and project-level audits (pip-audit reads
+pyproject.toml / Pipfile / poetry.lock from the project path). The audit
+result is cached (keyed on the content of every dependency manifest found)
+so repeated scans don't re-hit the OSV database; the outdated scan is local
+and cheap, so it always re-runs.
 """
 
 from __future__ import annotations
@@ -17,11 +19,19 @@ from pathlib import Path
 from ..cache import Cache
 from .base import Check, CheckResult, Repo, Status
 
-# Bump when audit invocation or result semantics change.
-# v2: parser read the wrong JSON key ("vulnerabilities" vs "vulns")
-CACHE_VERSION = "deps-v2"
+# Bump whenever key derivation or result semantics change.
+# v3: multi-manifest key (pyproject/Pipfile/poetry included), audited-count
+CACHE_VERSION = "deps-v3"
 
-REQ_NAMES = ("requirements.txt",)
+# Files that declare dependencies, in the order they are preferred.
+MANIFESTS = (
+    "requirements.txt",
+    "pyproject.toml",
+    "Pipfile",
+    "poetry.lock",
+    "setup.py",
+    "setup.cfg",
+)
 AUDIT_TIMEOUT = 120.0
 
 
@@ -39,37 +49,47 @@ class DepsCheck(Check):
         self.timeout = timeout
 
     def run(self, repo: Repo) -> CheckResult:
-        req = next((repo.path / n for n in REQ_NAMES if (repo.path / n).is_file()), None)
+        manifests = [repo.path / n for n in MANIFESTS if (repo.path / n).is_file()]
         outdated = self._outdated(repo)
         details: dict = {}
         if outdated is not None:
             details["outdated"] = len(outdated)
 
-        if req is None and outdated is None:
+        if not manifests and outdated is None:
             return CheckResult(self.name, Status.SKIP, "no Python deps detected", details)
 
         vulns: list[str] | None = None
+        audited: int | None = None
         audit_error: str | None = None
 
-        if req is not None:
+        if manifests:
             if not self._pip_audit_available():
                 audit_error = "pip-audit not installed"
             else:
                 try:
-                    vulns = self._cached_audit(repo, req)
+                    vulns, audited = self._cached_audit(repo, manifests)
+                    details["manifest"] = manifests[0].name
                 except AuditError as exc:
                     audit_error = str(exc)
-                details["requirements"] = req.name
         if vulns is not None:
             details["vulnerabilities"] = vulns
+            details["audited"] = audited
 
-        # Verdict: vulnerabilities beat everything.
+        # Verdict: vulnerabilities beat everything; an empty audit is honest
+        # "we couldn't check", not "no known vulnerabilities".
         if vulns:
             return CheckResult(
                 self.name, Status.FAIL, f"{len(vulns)} vulnerabilities", details
             )
-        if audit_error and not outdated:
-            return CheckResult(self.name, Status.SKIP, audit_error, details)
+        empty = vulns is not None and not audited
+        if empty and outdated:
+            details["audit_note"] = "no auditable dependencies"
+            return CheckResult(
+                self.name, Status.WARN, f"{len(outdated)} outdated", details
+            )
+        if empty or (audit_error and not outdated):
+            reason = "no auditable dependencies" if empty else audit_error
+            return CheckResult(self.name, Status.SKIP, reason, details)
         if outdated:
             if audit_error:
                 details["audit_skipped"] = audit_error
@@ -96,42 +116,67 @@ class DepsCheck(Check):
     def _pip_audit_available(self) -> bool:
         return self._pip_audit_cmd() is not None
 
-    def _cached_audit(self, repo: Repo, req: Path) -> list[str] | None:
-        key = hashlib.sha256(CACHE_VERSION.encode() + b"\0" + req.read_bytes()).hexdigest()
+    @staticmethod
+    def _key(manifests: list[Path]) -> str:
+        digest = hashlib.sha256(CACHE_VERSION.encode())
+        for manifest in manifests:
+            digest.update(b"\0" + manifest.name.encode() + b"\0")
+            try:
+                digest.update(manifest.read_bytes())
+            except OSError:
+                digest.update(b"unreadable")
+        return digest.hexdigest()
+
+    def _cached_audit(self, repo: Repo, manifests: list[Path]) -> tuple[list[str], int]:
+        key = self._key(manifests)
         if self.cache is not None:
             hit = self.cache.get(str(repo.path), key)
-            if hit is not None:
-                vulns = hit.details.get("vulnerabilities")
-                if vulns is not None:
-                    return list(vulns)
-        vulns = self._audit(req)
+            if hit is not None and "audited" in hit.details:
+                return list(hit.details.get("vulnerabilities") or []), int(
+                    hit.details["audited"]
+                )
+        vulns, audited = self._audit(repo, manifests)
         if self.cache is not None:
             self.cache.put(
-                str(repo.path), key, "pass", "audited", {"vulnerabilities": vulns}
+                str(repo.path),
+                key,
+                "pass",
+                "audited",
+                {"vulnerabilities": vulns, "audited": audited},
             )
-        return vulns
+        return vulns, audited
 
-    def _audit(self, req: Path) -> list[str]:
+    def _audit(self, repo: Repo, manifests: list[Path]) -> tuple[list[str], int]:
         cmd = self._pip_audit_cmd()
         if cmd is None:  # guarded by _pip_audit_available, but be safe
             raise AuditError("pip-audit not installed")
+        primary = manifests[0]
+        if primary.name == "requirements.txt":
+            target = ["-r", str(primary)]
+        else:
+            # project mode: pip-audit reads pyproject.toml/Pipfile/poetry.lock
+            # (setup.py-only projects fall through to whatever it can parse)
+            target = [str(repo.path)]
         proc = self._run(
             cmd,
-            "-r",
-            str(req),
+            *target,
             "--format",
             "json",
             "--progress-spinner",
             "off",
-            cwd=req.parent,
+            cwd=repo.path,
         )
         # pip-audit may exit non-zero when vulns are found; trust stdout first.
         try:
             payload = json.loads(proc.stdout)
         except json.JSONDecodeError:
             err = (proc.stderr or proc.stdout or "no output").strip()
-            raise AuditError(f"pip-audit failed: {err.splitlines()[0][:100]}") from None
-        return _vuln_names(payload)
+            first = err.splitlines()[0][:100] if err else "no output"
+            if "find a supported project file" in err:
+                first = f"pip-audit cannot read {primary.name}-only projects"
+            raise AuditError(f"pip-audit failed: {first}") from None
+        names, audited = _vuln_names(payload)
+        return names, audited
 
     # -- outdated packages -------------------------------------------------
 
@@ -163,10 +208,11 @@ class DepsCheck(Check):
         )
 
 
-def _vuln_names(payload: object) -> list[str]:
+def _vuln_names(payload: object) -> tuple[list[str], int]:
     """pip-audit JSON: a list of deps, or {"dependencies": [...]} in newer versions.
 
     Each dep uses "vulnerabilities" (some versions) or "vulns" (others).
+    Returns (label list, number of dependencies audited).
     """
     if isinstance(payload, dict):
         deps = payload.get("dependencies", [])
@@ -188,4 +234,4 @@ def _vuln_names(payload: object) -> list[str]:
             label = f"{dep_name}: {vid}"
             if label not in names:
                 names.append(label)
-    return names
+    return names, len(deps)
