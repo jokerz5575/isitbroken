@@ -21,13 +21,13 @@ CVEs — it's broken, and nothing about its git status alone would have told you
 
 ## Status
 
-Early development — **milestone 4** (packaging + CI prep) done.
-Not yet published to PyPI.
+**0.1.0 alpha published** — [pypi.org/project/isitbroken](https://pypi.org/project/isitbroken/).
+Early development; feedback welcome via [GitHub issues](https://github.com/jokerz5575/isitbroken/issues).
 
 ## Install
 
 ```bash
-uv tool install isitbroken   # once published to PyPI
+uv tool install isitbroken   # or: pipx install isitbroken
 # or from source:
 uv sync --dev && uv run isitbroken .
 ```
