@@ -1,12 +1,12 @@
 [project]
 name = "isitbroken"
-version = "0.1.1"
+version = "0.2.0"
 description = "One command that tells you which of your side projects are actually broken — not just dirty."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.11"
-keywords = ["git", "monorepo", "cli", "testing", "dependencies", "health", "audit"]
+keywords = ["git", "monorepo", "cli", "testing", "dependencies", "health", "audit", "ci", "github-actions"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Environment :: Console",

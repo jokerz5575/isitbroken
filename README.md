@@ -11,10 +11,10 @@ project is dirty, not that it's broken.
 ```
 $ isitbroken ~/code
 
-  REPO        BRANCH   GIT                       TESTS      DEPS                       GAPS                        AGE   STATUS
-  clean-app   main     clean                     1 passed   no known vulnerabilities   complete                    <1d   ✓ ok
-  dirty-api   main     ●3 ↑1                     1 passed   no Python deps detected    missing: readme, license    <1d   ⚠ warn
-  old-tool    main     ●3 no remote stale 120d   1 failed   19 vulnerabilities         missing: readme, license   120d   ✗ fail
+  REPO        BRANCH   GIT                       TESTS      DEPS                       CI              GAPS                        AGE   STATUS
+  clean-app   main     clean                     1 passed   no known vulnerabilities   not on GitHub   complete                    <1d   ✓ ok
+  dirty-api   main     ●3 ↑1                     1 passed   no Python deps detected    not on GitHub   missing: readme, license    <1d   ⚠ warn
+  old-tool    main     ●3 no remote stale 120d   1 failed   19 vulnerabilities         no remote       missing: readme, license   120d   ✗ fail
 3 repos · 1 ✓ ok · 1 ⚠ warn · 1 ✗ fail                                          (exit code 1)
 ```
 
@@ -26,8 +26,8 @@ CVEs — nothing in its git status would have told you.
 ## What it does
 
 Run `isitbroken ~/code` and you get a line per repo: what git thinks of it,
-whether the tests pass, what the dependency audit turned up, and what the
-project is missing.
+whether the tests pass, what the dependency audit turned up, what CI last
+said, and what the project is missing.
 
 - **git** — dirty, unpushed, behind, stale (no commit in 30 days), no remote.
 - **tests** — runs the suite for real: pytest, or tox / `make test` if that's
@@ -35,12 +35,16 @@ project is missing.
 - **deps** — pip-audit for known CVEs plus outdated packages in the repo's own
   venv. Reads `requirements.txt`, or pyproject/Pipfile/poetry when there isn't
   one.
+- **ci** — the last GitHub Actions run for your branch, matched to your exact
+  commit: `passed 2d ago`, `failed 171d ago`, `no run for HEAD`. Uses your
+  `gh` login when there is one, works anonymously on public repos.
 - **gaps** — missing README, LICENSE, or tests.
 
 A repo with no test suite reports `skip`, not `ok` — "nothing checked" isn't
 the same as "verified working". A fresh clone whose dependencies aren't
 installed reports `deps not installed (missing X)` instead of a failure,
-because it isn't one.
+because it isn't one. CI works the same way: no workflows, a non-GitHub
+remote, or a rate-limited API reports `skip`, not a guess.
 
 ---
 
@@ -62,6 +66,7 @@ isitbroken --strict ~/code       # exit 1 on warnings too (cron/hooks)
 isitbroken --attention ~/code    # only repos that need attention
 isitbroken --no-tests ~/code     # don't run test suites
 isitbroken --no-deps ~/code      # skip the network dependency audit
+isitbroken --no-ci ~/code        # skip the GitHub Actions check
 isitbroken --no-cache ~/code     # re-run everything, ignore cache
 isitbroken --stale-days 7 ~/code # staleness threshold (default: 30)
 isitbroken --jobs 4 ~/code       # parallel workers (default: auto)
@@ -80,7 +85,8 @@ in SQLite (`~/.cache/isitbroken/cache.sqlite3`) keyed by commit hash +
 dependency-manifest mtimes + worktree fingerprint, so any edit to tracked
 content or untracked source files throws the old verdict away: a stale pass
 can't mask a real failure. Dependency audits cache on requirements-file
-content. Unchanged repos re-report instantly; `--no-cache` forces a full run.
+content; CI status caches on the commit hash, since a push is what triggers
+a run. Unchanged repos re-report instantly; `--no-cache` forces a full run.
 
 ---
 

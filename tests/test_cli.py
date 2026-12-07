@@ -40,7 +40,7 @@ def test_json_scan(tmp_path, make_repo, capsys):
     assert data["repos"][0]["status"] == "pass"
     assert data["repos"][1]["status"] == "warn"
     check_names = [c["name"] for c in data["repos"][0]["checks"]]
-    assert check_names == ["git", "tests", "deps", "gaps"]
+    assert check_names == ["git", "tests", "deps", "ci", "gaps"]
 
 
 def test_table_output(tmp_path, make_repo, capsys):
@@ -86,7 +86,16 @@ def test_no_tests_flag_skips_suite(tmp_path, make_repo, capsys):
     data = _json.loads(capsys.readouterr().out)
     assert rc == 0  # failing suite never ran
     check_names = [c["name"] for c in data["repos"][0]["checks"]]
-    assert check_names == ["git", "deps", "gaps"]
+    assert check_names == ["git", "deps", "ci", "gaps"]
+
+
+def test_no_ci_flag_skips_check(tmp_path, make_repo, capsys):
+    make_repo("plain")
+    rc = main(["doctor", "--no-ci", "--json", str(tmp_path)])
+    data = json.loads(capsys.readouterr().out)
+    assert rc == 0
+    check_names = [c["name"] for c in data["repos"][0]["checks"]]
+    assert check_names == ["git", "tests", "deps", "gaps"]
 
 
 def test_attention_filters_healthy_repos(tmp_path, make_repo, capsys):

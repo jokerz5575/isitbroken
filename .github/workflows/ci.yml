@@ -40,3 +40,5 @@ jobs:
 
       - name: Self-scan (git + tests must not FAIL)
         run: uv run isitbroken doctor --no-deps .
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -8,8 +8,9 @@ from pathlib import Path
 
 from . import __version__
 from .cache import Cache
-from .checks import DepsCheck, GapsCheck, GitCheck, TestsCheck
+from .checks import CiCheck, DepsCheck, GapsCheck, GitCheck, TestsCheck
 from .checks.base import Check, Status
+from .checks.ci import CI_TIMEOUT
 from .discover import discover
 from .render import render_json, render_table
 from .runner import run_all
@@ -85,6 +86,11 @@ def _add_scan_args(parser: argparse.ArgumentParser, default_path: str | None) ->
         help="skip the dependency audit (pip-audit / outdated)",
     )
     parser.add_argument(
+        "--no-ci",
+        action="store_true",
+        help="skip the GitHub Actions status check",
+    )
+    parser.add_argument(
         "--no-cache",
         action="store_true",
         help="ignore the result cache and re-run everything",
@@ -131,6 +137,10 @@ def main(argv: list[str] | None = None) -> int:
         checks.append(TestsCheck(cache=cache, timeout=args.timeout))
     if not args.no_deps:
         checks.append(DepsCheck(cache=cache, timeout=args.timeout))
+    if not args.no_ci:
+        # CI is an API call, not a build: honor small --timeout values but
+        # never wait the full suite-running default on a network request
+        checks.append(CiCheck(cache=cache, timeout=min(args.timeout, CI_TIMEOUT)))
     checks.append(GapsCheck())
     # batch timeout gets slack over the per-check timeout so checks classify
     # their own timeouts (FAIL) instead of the runner (ERROR)
