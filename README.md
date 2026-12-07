@@ -8,15 +8,7 @@ project is dirty, not that it's broken.
 
 `isitbroken` runs those checks across the whole folder in one command.
 
-```
-$ isitbroken ~/code
-
-  REPO        BRANCH   GIT                       TESTS      DEPS                       CI              GAPS                        AGE   STATUS
-  clean-app   main     clean                     1 passed   no known vulnerabilities   not on GitHub   complete                    <1d   ✓ ok
-  dirty-api   main     ●3 ↑1                     1 passed   no Python deps detected    not on GitHub   missing: readme, license    <1d   ⚠ warn
-  old-tool    main     ●3 no remote stale 120d   1 failed   19 vulnerabilities         no remote       missing: readme, license   120d   ✗ fail
-3 repos · 1 ✓ ok · 1 ⚠ warn · 1 ✗ fail                                          (exit code 1)
-```
+![isitbroken demo: clean-app ok, dirty-api warn, old-tool fail — exit code 1](https://raw.githubusercontent.com/jokerz5575/isitbroken/main/docs/demo.gif)
 
 `old-tool`'s tests fail and its pinned `requests==2.19.0` carries 19 known
 CVEs — nothing in its git status would have told you.
