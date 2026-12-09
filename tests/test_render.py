@@ -111,8 +111,9 @@ def test_summary_line_counts_notes(capsys):
 def test_compact_shows_note_findings(capsys):
     """Narrow terminals must not lose visibility of notes."""
     render_table([_report("hygiene", CheckResult("gaps", Status.NOTE, "missing: license"))],
-                 title="t", width=60)
+                 title="t", width=50)
     out = capsys.readouterr().out
+    assert "FINDINGS" in out  # compact path must be selected (full fits in 54)
     assert "missing: license" in out
 
 
