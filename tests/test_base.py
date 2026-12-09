@@ -26,6 +26,18 @@ def test_all_skip_is_skip():
     assert worst([_r(Status.SKIP), _r(Status.SKIP)]) is Status.SKIP
 
 
+def test_rank_ordering_puts_note_between_skip_and_warn():
+    assert Status.SKIP.rank < Status.NOTE.rank < Status.WARN.rank
+
+
+def test_note_is_a_real_verdict_over_skips():
+    assert worst([_r(Status.NOTE), _r(Status.SKIP)]) is Status.NOTE
+
+
+def test_warn_beats_note():
+    assert worst([_r(Status.NOTE), _r(Status.WARN)]) is Status.WARN
+
+
 def test_report_status_and_branch_fallback():
     report = RepoReport(
         repo=_repo(), results=[CheckResult("git", Status.WARN, "dirty", {"branch": "dev"})]

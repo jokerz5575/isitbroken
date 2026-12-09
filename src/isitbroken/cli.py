@@ -60,7 +60,7 @@ def _add_scan_args(parser: argparse.ArgumentParser, default_path: str | None) ->
     parser.add_argument(
         "--strict",
         action="store_true",
-        help="exit 1 on warnings too, not just failures",
+        help="treat notes and warnings as failures (exit 1 and --attention)",
     )
     parser.add_argument("--jobs", type=int, default=None, metavar="N", help="parallel workers (default: auto)")
     parser.add_argument(
@@ -73,7 +73,7 @@ def _add_scan_args(parser: argparse.ArgumentParser, default_path: str | None) ->
     parser.add_argument(
         "--attention",
         action="store_true",
-        help="only show repos that need attention (warn/fail/error)",
+        help="only show repos that need attention (warn/fail/error; --strict adds notes)",
     )
     parser.add_argument(
         "--no-tests",
@@ -147,7 +147,8 @@ def main(argv: list[str] | None = None) -> int:
     reports = run_all(repos, checks, jobs=args.jobs, timeout=args.timeout + 10)
 
     if args.attention:
-        reports = [r for r in reports if r.status.rank >= Status.WARN.rank]
+        threshold = Status.NOTE if args.strict else Status.WARN
+        reports = [r for r in reports if r.status.rank >= threshold.rank]
 
     if args.json:
         print(render_json(reports, root=str(path.resolve())))
@@ -155,8 +156,8 @@ def main(argv: list[str] | None = None) -> int:
         render_table(reports, title=f"isitbroken \u00b7 {path.resolve()}")
 
     failed = any(r.status in (Status.FAIL, Status.ERROR) for r in reports)
-    warned = any(r.status is Status.WARN for r in reports)
-    return 1 if (failed or (args.strict and warned)) else 0
+    stricted = args.strict and any(r.status in (Status.WARN, Status.NOTE) for r in reports)
+    return 1 if (failed or stricted) else 0
 
 
 def _validate(args: argparse.Namespace) -> str | None:

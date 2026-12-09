@@ -1,6 +1,6 @@
 [project]
 name = "isitbroken"
-version = "0.2.1"
+version = "0.3.0"
 description = "One command that tells you which of your side projects are actually broken — not just dirty."
 readme = "README.md"
 license = "Apache-2.0"

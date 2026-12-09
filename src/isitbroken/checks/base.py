@@ -13,6 +13,7 @@ class Status(StrEnum):
 
     PASS = "pass"
     SKIP = "skip"
+    NOTE = "note"
     WARN = "warn"
     FAIL = "fail"
     ERROR = "error"
@@ -25,9 +26,10 @@ class Status(StrEnum):
 _RANK = {
     Status.PASS: 0,
     Status.SKIP: 1,
-    Status.WARN: 2,
-    Status.FAIL: 3,
-    Status.ERROR: 4,
+    Status.NOTE: 2,
+    Status.WARN: 3,
+    Status.FAIL: 4,
+    Status.ERROR: 5,
 }
 
 
@@ -42,9 +44,10 @@ class CheckResult:
 def worst(results: list[CheckResult]) -> Status:
     """The most severe status among results (PASS when there are none).
 
-    SKIP never outranks a real verdict: a repo with passing tests and one
-    inapplicable check (e.g. no deps to audit) is *ok*, not "skipped".
-    Only when every check skipped is the overall status SKIP.
+    SKIP never outranks a real verdict (PASS, NOTE, WARN, FAIL, ERROR): a repo
+    with passing tests and one inapplicable check (e.g. no deps to audit) is
+    *ok*, not "skipped". Only when every check skipped is the overall status
+    SKIP.
     """
     if not results:
         return Status.PASS

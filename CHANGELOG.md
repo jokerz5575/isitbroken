@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.3.0 — 2026-12-09
+
+`warn` had stopped meaning anything. Missing a README, a LICENSE, or being a
+year stale all reported as warnings, so every screen was yellow and none of it
+was broken. The hygiene findings became `note` instead:
+
+- **New `note` status** (`ℹ`, dim cyan) for the hygiene findings: everything
+  `git` reports (dirty, unpushed, behind, stale, no remote) and everything
+  `gaps` reports (missing README, LICENSE, tests). `warn` stays for checks
+  that ran but couldn't verify (a manifest pip-audit can't read, tests that
+  can't run, or that collect nothing, CI with no run for HEAD) and for outdated
+  packages.
+- **`--strict` promotes notes too** — notes and warnings both exit 1 and widen
+  `--attention`, for cron and hooks that want the unfinished things to fail.
+- **JSON gets `"note"`** as a status value and a summary count, next to
+  `"pass"`, `"warn"`, `"fail"`, `"skip"`, `"error"`.
+- **Default exit codes are unchanged** from 0.2.x: `0` unless something failed
+  or errored, `1` on fail/error, `2` on usage error. A dirty worktree still
+  doesn't fail the run.
+
 ## 0.2.1 — 2026-12-09
 
 Three fixes from running a 22-repo fleet through it — one of them was making

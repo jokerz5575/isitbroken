@@ -79,7 +79,7 @@ CODE_SUFFIXES = frozenset(
 
 
 class GapsCheck(Check):
-    """WARN listing whatever standard files are missing; PASS when complete."""
+    """NOTE listing whatever standard files are missing; PASS when complete."""
 
     name = "gaps"
 
@@ -93,7 +93,7 @@ class GapsCheck(Check):
         details = {"present": present, "missing": missing}
         if missing:
             return CheckResult(
-                self.name, Status.WARN, f"missing: {', '.join(missing)}", details
+                self.name, Status.NOTE, f"missing: {', '.join(missing)}", details
             )
         return CheckResult(self.name, Status.PASS, "complete", details)
 

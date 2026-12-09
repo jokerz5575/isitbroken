@@ -13,7 +13,7 @@ GIT_TIMEOUT = 15  # seconds; local git is fast — this is a hang guard
 class GitCheck(Check):
     """Read-only snapshot of a repo's git health.
 
-    WARN for anything that needs attention (dirty, unpushed, behind,
+    NOTE for anything that needs attention (dirty, unpushed, behind,
     no remote, stale, no commits); PASS when nothing is off.
     """
 
@@ -103,5 +103,5 @@ class GitCheck(Check):
             problems.append("no commits")
 
         summary = " ".join(problems) if problems else "clean"
-        result_status = Status.PASS if not problems else Status.WARN
+        result_status = Status.PASS if not problems else Status.NOTE
         return CheckResult(self.name, result_status, summary, details)

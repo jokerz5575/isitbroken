@@ -8,7 +8,7 @@ project is dirty, not that it's broken.
 
 `isitbroken` runs those checks across the whole folder in one command.
 
-![isitbroken demo: clean-app ok, dirty-api warn, old-tool fail — exit code 1](https://raw.githubusercontent.com/jokerz5575/isitbroken/main/docs/demo.gif)
+![clean-app ok, dirty-api note, old-tool fail — exit code 1](https://raw.githubusercontent.com/jokerz5575/isitbroken/main/docs/demo.gif)
 
 `old-tool`'s tests fail and its pinned `requests==2.19.0` carries 19 known
 CVEs — nothing in its git status would have told you.
@@ -38,9 +38,16 @@ A repo with no test suite reports `skip`, not `ok` — "nothing checked" isn't
 the same as "verified working". A fresh clone whose dependencies aren't
 installed reports `deps not installed (missing X)` instead of a failure,
 because it isn't one. CI works the same way: no workflows, a non-GitHub
-remote, or a rate-limited API reports `skip`, not a guess. The one thing that
-does report `warn` is a manifest pip-audit can't read: dependencies are
-declared, so "we couldn't check" is not the same as "nothing to check".
+remote, or a rate-limited API reports `skip`, not a guess. A check that ran
+but couldn't verify anything reports `warn`, not `skip` — tests whose
+dependencies aren't installed, tests that collect nothing, a manifest
+pip-audit can't read, a commit CI never ran for: "we couldn't check" is not
+the same as "nothing to check". Outdated packages report `warn` too.
+
+Missing a README, a LICENSE, or being a year stale is not broken, it's
+unfinished. Those report `note` in dim cyan instead of `warn`, so a warning
+still means something. `--strict` is there when you want the unfinished
+things to fail the run too.
 
 ---
 
@@ -58,7 +65,7 @@ uv sync --dev && uv run isitbroken .
 isitbroken ~/code                # scan a folder
 isitbroken doctor --json ~/code  # machine-readable output
 isitbroken check ~/code/myrepo   # single repo
-isitbroken --strict ~/code       # exit 1 on warnings too (cron/hooks)
+isitbroken --strict ~/code       # exit 1 on notes and warnings too (cron/hooks)
 isitbroken --attention ~/code    # only repos that need attention
 isitbroken --no-tests ~/code     # don't run test suites
 isitbroken --no-deps ~/code      # skip the network dependency audit
@@ -69,8 +76,8 @@ isitbroken --jobs 4 ~/code       # parallel workers (default: auto)
 isitbroken --timeout 60 ~/code   # per-check timeout in seconds (default: 120)
 ```
 
-Exit codes: `0` healthy (or only warnings), `1` something failed/errored
-(`--strict`: warnings also fail), `2` usage error.
+Exit codes: `0` nothing broken (notes and warnings included), `1` something
+failed or errored (`--strict`: notes and warnings also fail), `2` usage error.
 
 ---
 

@@ -32,20 +32,20 @@ def test_clean_repo_passes(make_repo, tmp_path):
     assert result.details["age_days"] < 1
 
 
-def test_dirty_repo_warns(make_repo):
+def test_dirty_repo_notes(make_repo):
     repo = make_repo("dirty")
     (repo / "file.txt").write_text("changed\n")
     (repo / "new.txt").write_text("?\n")
     result = run_check(repo)
-    assert result.status is Status.WARN
+    assert result.status is Status.NOTE
     assert result.details["dirty"] == 2
     assert "\u25cf2" in result.summary
 
 
-def test_stale_repo_warns(make_repo):
+def test_stale_repo_notes(make_repo):
     repo = make_repo("old", age_days=90)
     result = run_check(repo, stale_days=30)
-    assert result.status is Status.WARN
+    assert result.status is Status.NOTE
     assert result.details["stale"] is True
     assert result.details["age_days"] > 89
     assert "stale" in result.summary
@@ -57,9 +57,10 @@ def test_fresh_repo_not_stale(make_repo):
     assert result.details["stale"] is False
 
 
-def test_no_remote_warns(make_repo):
+def test_no_remote_notes(make_repo):
     repo = make_repo("lonely")
     result = run_check(repo)
+    assert result.status is Status.NOTE
     assert result.details["has_remote"] is False
     assert "no remote" in result.summary
 
@@ -74,6 +75,7 @@ def test_ahead_of_remote(make_repo, tmp_path):
     (repo / "file.txt").write_text("more\n")
     git(repo, "commit", "-qam", "second")
     result = run_check(repo)
+    assert result.status is Status.NOTE
     assert result.details["ahead"] == 1
     assert "\u21911" in result.summary
 
@@ -91,14 +93,15 @@ def test_behind_remote(make_repo, tmp_path):
     git(repo, "push", "-q")
     git(repo, "reset", "--hard", "HEAD~1")
     result = run_check(repo)
+    assert result.status is Status.NOTE
     assert result.details["behind"] == 1
     assert "\u21931" in result.summary
 
 
-def test_unborn_repo_warns(make_repo):
+def test_unborn_repo_notes(make_repo):
     repo = make_repo("unborn", commit=False)
     result = run_check(repo)
-    assert result.status is Status.WARN
+    assert result.status is Status.NOTE
     assert "no commits" in result.summary
     assert result.details["age_days"] is None
 
