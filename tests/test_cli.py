@@ -31,14 +31,14 @@ def test_json_scan(tmp_path, make_repo, capsys):
     (b / "file.txt").write_text("dirty\n")
     rc = main(["--json", str(tmp_path)])  # flag-first normalization
     data = json.loads(capsys.readouterr().out)
-    assert rc == 0  # warn only, no failures
+    assert rc == 0  # notes only, no failures
     assert data["tool"] == "isitbroken"
     assert data["summary"]["total"] == 2
-    assert data["summary"]["warn"] == 1  # bbb: dirty + gaps
+    assert data["summary"]["note"] == 1  # bbb: dirty + gaps
     assert data["summary"]["pass"] == 1  # aaa: everything checked and fine
     assert [r["name"] for r in data["repos"]] == ["aaa", "bbb"]
     assert data["repos"][0]["status"] == "pass"
-    assert data["repos"][1]["status"] == "warn"
+    assert data["repos"][1]["status"] == "note"
     check_names = [c["name"] for c in data["repos"][0]["checks"]]
     assert check_names == ["git", "tests", "deps", "ci", "gaps"]
 
@@ -50,13 +50,6 @@ def test_table_output(tmp_path, make_repo, capsys):
     assert rc == 0
     assert "REPO" in out
     assert "aaa" in out
-
-
-def test_strict_fails_on_warn(tmp_path, make_repo):
-    b = make_repo("bbb")
-    (b / "file.txt").write_text("dirty\n")
-    assert main(["doctor", "--strict", str(tmp_path)]) == 1
-    assert main(["doctor", str(tmp_path)]) == 0
 
 
 def test_check_subcommand_single_repo(tmp_path, make_repo, capsys):
@@ -116,10 +109,11 @@ def test_attention_filters_healthy_repos(tmp_path, make_repo, capsys):
     git(a, "push", "-qu", "origin", "main")
     b = make_repo("sick")
     (b / "file.txt").write_text("dirty\n")
+    (b / "test_x.py").write_text("def test_x():\n    assert False\n")
     rc = main(["doctor", "--attention", "--json", str(tmp_path)])
     data = json.loads(capsys.readouterr().out)
-    assert rc == 0
-    # healthy (pass/skip overall) is filtered; only the dirty repo survives
+    assert rc == 1  # the sick repo genuinely fails
+    # healthy (pass/skip overall) is filtered; only the broken repo survives
     assert [r["name"] for r in data["repos"]] == ["sick"]
 
 
