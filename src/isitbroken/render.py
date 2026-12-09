@@ -16,6 +16,7 @@ from .checks.base import RepoReport, Status
 
 GLYPH = {
     Status.PASS: "\u2713",
+    Status.NOTE: "\u2139",
     Status.WARN: "\u26a0",
     Status.FAIL: "\u2717",
     Status.ERROR: "\u2717",
@@ -23,6 +24,7 @@ GLYPH = {
 }
 STYLE = {
     Status.PASS: "green",
+    Status.NOTE: "dim cyan",
     Status.WARN: "yellow",
     Status.FAIL: "red",
     Status.ERROR: "bold red",
@@ -30,12 +32,13 @@ STYLE = {
 }
 LABEL = {
     Status.PASS: "ok",
+    Status.NOTE: "note",
     Status.WARN: "warn",
     Status.FAIL: "fail",
     Status.ERROR: "error",
     Status.SKIP: "skip",
 }
-_ORDER = (Status.PASS, Status.WARN, Status.FAIL, Status.ERROR, Status.SKIP)
+_ORDER = (Status.PASS, Status.NOTE, Status.WARN, Status.FAIL, Status.ERROR, Status.SKIP)
 
 
 def _age(days: float | None) -> str:
@@ -84,7 +87,7 @@ def _age_cell(git) -> str:
     age_days = git.details.get("age_days") if git else None
     cell = escape(_age(age_days))
     if git and git.details.get("stale"):
-        return f"[yellow]{cell}[/]"
+        return f"[dim cyan]{cell}[/]"
     return cell
 
 
@@ -158,12 +161,12 @@ def _build_compact(
         table.add_column("STATUS", no_wrap=True)
 
         for report in reports:
-            # only warn/fail/error rise to the compact view; skips and passes
+            # notes and above rise to the compact view; skips and passes
             # are one keystroke away in --json or a wider terminal
             findings = [
                 (r.status, r.summary or GLYPH[r.status])
                 for r in report.results
-                if r.status.rank >= Status.WARN.rank
+                if r.status.rank >= Status.NOTE.rank
             ]
             if findings:
                 cell = " \u00b7 ".join(

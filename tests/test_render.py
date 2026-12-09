@@ -89,3 +89,41 @@ def test_markup_in_repo_name_is_escaped(capsys):
     render_table([report], width=80)
     out = capsys.readouterr().out
     assert "[bold red]hax" in out  # shown literally, not interpreted
+
+
+def test_note_renders_as_info_glyph(capsys):
+    render_table(
+        [_report("hygiene", CheckResult("gaps", Status.NOTE, "missing: license"))],
+        title="t", width=120,
+    )
+    out = capsys.readouterr().out
+    assert "\u2139 note" in out
+    assert "\u26a0 warn" not in out
+
+
+def test_summary_line_counts_notes(capsys):
+    render_table([_report("hygiene", CheckResult("gaps", Status.NOTE, "missing: license"))],
+                 title="t", width=120)
+    out = capsys.readouterr().out
+    assert "1 \u2139 note" in out
+
+
+def test_compact_shows_note_findings(capsys):
+    """Narrow terminals must not lose visibility of notes."""
+    render_table([_report("hygiene", CheckResult("gaps", Status.NOTE, "missing: license"))],
+                 title="t", width=60)
+    out = capsys.readouterr().out
+    assert "missing: license" in out
+
+
+def test_compact_layout_includes_note_findings(capsys):
+    """The compact FINDINGS filter must not drop notes (rank >= NOTE)."""
+    report = _report(
+        "a-really-quite-long-repository-name-that-forces-compact",
+        CheckResult("gaps", Status.NOTE, "missing: license"),
+    )
+    render_table([report], title="t", width=80)
+    out = capsys.readouterr().out
+    assert "FINDINGS" in out  # narrow path: the full table would not fit
+    assert "GAPS" not in out
+    assert "missing: license" in out
