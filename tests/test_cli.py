@@ -156,6 +156,7 @@ def test_attention_hides_notes_shows_them_under_strict(tmp_path, make_repo, caps
     assert rc == 0
     assert json.loads(capsys.readouterr().out)["repos"] == []      # note only
     rc = main(["doctor", "--attention", "--strict", "--json", str(tmp_path)])
+    assert rc == 1  # notes promote to failure under --strict, even via --attention
     assert json.loads(capsys.readouterr().out)["repos"][0]["name"] == "sick"
 
 
@@ -165,6 +166,7 @@ def test_json_carries_note_status(tmp_path, make_repo, capsys):
     main(["doctor", "--json", str(tmp_path)])
     data = json.loads(capsys.readouterr().out)
     assert data["summary"]["note"] == 1
+    assert data["summary"]["warn"] == 0  # 'warn' stays a summary key (compat)
     assert data["repos"][0]["status"] == "note"
     git_check = data["repos"][0]["checks"][0]
     assert (git_check["name"], git_check["status"]) == ("git", "note")

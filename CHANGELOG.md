@@ -10,7 +10,7 @@ was broken. The hygiene findings became `note` instead:
   `git` reports (dirty, unpushed, behind, stale, no remote) and everything
   `gaps` reports (missing README, LICENSE, tests). `warn` stays for checks
   that ran but couldn't verify (a manifest pip-audit can't read, tests that
-  can't run or collect nothing, CI with no run for HEAD) and for outdated
+  can't run, or that collect nothing, CI with no run for HEAD) and for outdated
   packages.
 - **`--strict` promotes notes too** — notes and warnings both exit 1 and widen
   `--attention`, for cron and hooks that want the unfinished things to fail.

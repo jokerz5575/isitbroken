@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from isitbroken.checks.base import CheckResult, Repo, RepoReport, Status
-from isitbroken.render import render_table
+from isitbroken.render import _age_cell, render_table
 
 
 def _report(name: str, *results: CheckResult) -> RepoReport:
@@ -14,9 +14,9 @@ def _fleet() -> list[RepoReport]:
     return [
         _report(
             "vigil",
-            CheckResult("git", Status.WARN, "\u25cf2 stale 220d", {"age_days": 220.0, "stale": True}),
+            CheckResult("git", Status.NOTE, "\u25cf2 stale 220d", {"age_days": 220.0, "stale": True}),
             CheckResult("tests", Status.WARN, "deps not installed (missing httpx)"),
-            CheckResult("gaps", Status.WARN, "missing: license"),
+            CheckResult("gaps", Status.NOTE, "missing: license"),
         ),
         _report(
             "healthy",
@@ -33,7 +33,7 @@ def test_narrow_terminal_uses_compact_layout(capsys):
     assert "FINDINGS" in out
     assert "BRANCH" not in out  # branch column is dropped when narrow
     assert "vigil" in out
-    # warn summaries land in the single FINDINGS cell (later segments may be
+    # finding summaries land in the single FINDINGS cell (later segments may be
     # ellipsis-cropped at 80 cols — full detail lives in --json / wide terms)
     assert "\u25cf2 stale 220d" in out
     assert "deps not" in out
@@ -64,7 +64,7 @@ def test_compact_clean_repo_shows_dash(capsys):
     vigil_row = next(ln for ln in out.splitlines() if "vigil" in ln)
     assert "\u2014" in healthy_row  # no findings for the clean repo
     assert "\u2713 ok" in healthy_row
-    assert "\u26a0 warn" in vigil_row  # sick repo still carries its glyph
+    assert "\u26a0 warn" in vigil_row  # tests WARN still carries the repo glyph
 
 
 def test_summary_line_pluralises(capsys):
@@ -128,3 +128,33 @@ def test_compact_layout_includes_note_findings(capsys):
     assert "FINDINGS" in out  # narrow path: the full table would not fit
     assert "GAPS" not in out
     assert "missing: license" in out
+
+
+def test_summary_segments_follow_status_order(capsys):
+    """Mixed statuses segment in _ORDER: pass, note, warn, fail, error, skip."""
+    render_table(
+        [
+            _report("warn-repo", CheckResult("tests", Status.WARN, "deps not installed")),
+            _report(
+                "ok-repo",
+                CheckResult("git", Status.PASS, "clean", {"age_days": 0.1, "stale": False}),
+            ),
+            _report("note-repo", CheckResult("gaps", Status.NOTE, "missing: license")),
+        ],
+        title="t",
+        width=120,
+    )
+    out = capsys.readouterr().out
+    summary = next(ln for ln in out.splitlines() if "3 repos" in ln)
+    labels = [seg.split()[-1] for seg in summary.split(" \u00b7 ")[1:]]
+    assert labels == ["ok", "note", "warn"]  # _ORDER prefix, not report order
+
+
+def test_stale_age_cell_keeps_dim_cyan_markup():
+    """A stale AGE cell must keep its [dim cyan] markup for rich to render."""
+    stale = CheckResult(
+        "git", Status.NOTE, "\u25cf2 stale 220d", {"age_days": 220.0, "stale": True}
+    )
+    fresh = CheckResult("git", Status.PASS, "clean", {"age_days": 0.1, "stale": False})
+    assert _age_cell(stale) == "[dim cyan]220d[/]"
+    assert _age_cell(fresh) == "<1d"  # fresh age stays unstyled
