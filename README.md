@@ -38,9 +38,11 @@ A repo with no test suite reports `skip`, not `ok` — "nothing checked" isn't
 the same as "verified working". A fresh clone whose dependencies aren't
 installed reports `deps not installed (missing X)` instead of a failure,
 because it isn't one. CI works the same way: no workflows, a non-GitHub
-remote, or a rate-limited API reports `skip`, not a guess. The one thing that
-does report `warn` is a manifest pip-audit can't read: dependencies are
-declared, so "we couldn't check" is not the same as "nothing to check".
+remote, or a rate-limited API reports `skip`, not a guess. A check that ran
+but couldn't verify anything reports `warn`, not `skip` — tests whose
+dependencies aren't installed, tests that collect nothing, a manifest
+pip-audit can't read, a commit CI never ran for: "we couldn't check" is not
+the same as "nothing to check". Outdated packages report `warn` too.
 
 Missing a README, a LICENSE, or being a year stale is not broken, it's
 unfinished. Those report `note` in dim cyan instead of `warn`, so a warning
