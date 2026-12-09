@@ -135,6 +135,41 @@ def test_attention_keeps_errors(tmp_path, make_repo, capsys):
     assert rc == 1
 
 
+def test_note_repo_exits_zero_without_strict(tmp_path, make_repo):
+    b = make_repo("bbb")
+    (b / "file.txt").write_text("dirty\n")
+    assert main(["doctor", str(tmp_path)]) == 0
+    assert main(["doctor", "--strict", str(tmp_path)]) == 1
+
+
+def test_warn_repo_exits_zero_without_strict(tmp_path, make_repo):
+    repo = make_repo("unverified")
+    (repo / "test_x.py").write_text("import definitely_missing_pkg_xyz\n")
+    assert main(["doctor", str(tmp_path)]) == 0
+    assert main(["doctor", "--strict", str(tmp_path)]) == 1
+
+
+def test_attention_hides_notes_shows_them_under_strict(tmp_path, make_repo, capsys):
+    b = make_repo("sick")
+    (b / "file.txt").write_text("dirty\n")
+    rc = main(["doctor", "--attention", "--json", str(tmp_path)])
+    assert rc == 0
+    assert json.loads(capsys.readouterr().out)["repos"] == []      # note only
+    rc = main(["doctor", "--attention", "--strict", "--json", str(tmp_path)])
+    assert json.loads(capsys.readouterr().out)["repos"][0]["name"] == "sick"
+
+
+def test_json_carries_note_status(tmp_path, make_repo, capsys):
+    b = make_repo("sick")
+    (b / "file.txt").write_text("dirty\n")
+    main(["doctor", "--json", str(tmp_path)])
+    data = json.loads(capsys.readouterr().out)
+    assert data["summary"]["note"] == 1
+    assert data["repos"][0]["status"] == "note"
+    git_check = data["repos"][0]["checks"][0]
+    assert (git_check["name"], git_check["status"]) == ("git", "note")
+
+
 def test_file_path_is_usage_error(tmp_path, capsys):
     f = tmp_path / "file.txt"
     f.write_text("x")
