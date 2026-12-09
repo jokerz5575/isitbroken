@@ -197,7 +197,8 @@ def _summary_line(reports: list[RepoReport]) -> str:
     counts = {status: 0 for status in Status}
     for report in reports:
         counts[report.status] += 1
-    parts = [f"[bold]{len(reports)} repos[/]"]
+    n = len(reports)
+    parts = [f"[bold]{n} repo{'' if n == 1 else 's'}[/]"]
     for status in _ORDER:
         if counts[status]:
             parts.append(

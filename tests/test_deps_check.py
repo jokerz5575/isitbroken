@@ -87,12 +87,14 @@ def test_vulnerabilities_beat_outdated(make_repo):
     assert result.status is Status.FAIL
 
 
-def test_missing_pip_audit_skips(make_repo):
+def test_missing_pip_audit_warns(make_repo):
+    """Deps are declared but the auditor is missing: we should have checked
+    and couldn't — a WARN, not 'nothing to check'."""
     repo = make_repo("no-tool")
     (repo / "requirements.txt").write_text("rich\n")
     result = run_check(repo, pip_audit=False)
-    assert result.status is Status.SKIP
-    assert result.summary == "pip-audit not installed"
+    assert result.status is Status.WARN
+    assert result.summary == "can't audit (pip-audit not installed)"
 
 
 def test_empty_audit_is_honest_skip(make_repo):
@@ -135,14 +137,16 @@ def test_audit_error_with_outdated_warns(make_repo):
     assert result.details["audit_skipped"] == "pip-audit failed: bad req"
 
 
-def test_audit_error_alone_skips(make_repo):
+def test_audit_error_alone_warns(make_repo):
+    """A failed audit on a repo that declares deps is unverified, not clean."""
     from isitbroken.checks.deps import AuditError
 
     repo = make_repo("err-only")
     (repo / "requirements.txt").write_text("x\n")
-    result = run_check(repo, audit_error=AuditError("pip-audit failed: boom"))
-    assert result.status is Status.SKIP
-    assert "pip-audit failed" in result.summary
+    result = run_check(repo, audit_error=AuditError("boom"))
+    assert result.status is Status.WARN
+    assert result.summary == "can't audit (boom)"
+    assert result.details["audit_error"] == "boom"
 
 
 def test_audit_cached_across_runs(make_repo, tmp_path):
@@ -350,8 +354,9 @@ def test_setup_py_only_error_is_translated(make_repo):
     repo = make_repo("setup-only")
     (repo / "setup.py").write_text("from setuptools import setup\nsetup()\n")
     result = ErrDeps().run(Repo(path=repo, name=repo.name))  # must not raise
-    assert result.status is Status.SKIP
-    assert "cannot read setup.py-only" in result.summary
+    # install_requires is declared but unreadable -> unverified, not clean
+    assert result.status is Status.WARN
+    assert result.summary == "can't audit (setup.py-only project)"
 
 
 def test_pyproject_without_project_section_is_translated(make_repo):
@@ -377,8 +382,9 @@ def test_pyproject_without_project_section_is_translated(make_repo):
     repo = make_repo("monorepo-root")
     (repo / "pyproject.toml").write_text("[tool.ruff]\nline-length = 100\n")
     result = NoProjectDeps().run(Repo(path=repo, name=repo.name))
+    # tool-config-only pyproject declares nothing: genuinely nothing to audit
     assert result.status is Status.SKIP
-    assert result.summary == "pip-audit failed: pyproject.toml has no [project] section"
+    assert result.summary == "pyproject.toml has no [project] section"
     assert "ERROR:pip_audit" not in result.summary  # logger prefix stripped
 
 
@@ -397,5 +403,5 @@ def test_generic_audit_error_strips_logger_prefix(make_repo):
     repo = make_repo("generic-err")
     (repo / "requirements.txt").write_text("rich\n")
     result = GenericErr().run(Repo(path=repo, name=repo.name))
-    assert result.status is Status.SKIP
-    assert result.summary == "pip-audit failed: some odd failure"
+    assert result.status is Status.WARN
+    assert result.summary == "can't audit (some odd failure)"

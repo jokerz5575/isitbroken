@@ -21,8 +21,9 @@ from ..cache import Cache
 from .base import Check, CheckResult, Repo, Status
 
 # Bump whenever key derivation or result semantics change.
-# v3: multi-manifest key (pyproject/Pipfile/poetry included), audited-count
-CACHE_VERSION = "deps-v3"
+# v4: an audit we could not perform is a WARN, not a SKIP — v3 cached those
+#     as "skip" and would keep reporting them as nothing-to-check.
+CACHE_VERSION = "deps-v4"
 
 # pip-audit logs failures as "ERROR:pip_audit._cli:<message>"
 _LOGGER_PREFIX = re.compile(r"^ERROR:pip_audit\.\w+:")
@@ -40,7 +41,16 @@ AUDIT_TIMEOUT = 120.0
 
 
 class AuditError(RuntimeError):
-    """pip-audit could not produce a parseable result."""
+    """pip-audit could not produce a parseable result.
+
+    ``nothing_to_audit`` marks the case where the manifest genuinely declares
+    no dependencies (a tool-config-only pyproject, say). That is a SKIP — the
+    check does not apply — unlike a real failure, which is a WARN.
+    """
+
+    def __init__(self, message: str, *, nothing_to_audit: bool = False) -> None:
+        super().__init__(message)
+        self.nothing_to_audit = nothing_to_audit
 
 
 class DepsCheck(Check):
@@ -65,6 +75,7 @@ class DepsCheck(Check):
         vulns: list[str] | None = None
         audited: int | None = None
         audit_error: str | None = None
+        nothing_to_audit = False
 
         if manifests:
             if not self._pip_audit_available():
@@ -75,6 +86,7 @@ class DepsCheck(Check):
                     details["manifest"] = manifests[0].name
                 except AuditError as exc:
                     audit_error = str(exc)
+                    nothing_to_audit = exc.nothing_to_audit
         if vulns is not None:
             details["vulnerabilities"] = vulns
             details["audited"] = audited
@@ -91,12 +103,27 @@ class DepsCheck(Check):
             return CheckResult(
                 self.name, Status.WARN, f"{len(outdated)} outdated", details
             )
-        if empty or (audit_error and not outdated):
-            reason = "no auditable dependencies" if empty else audit_error
-            return CheckResult(self.name, Status.SKIP, reason, details)
-        if outdated:
-            if audit_error:
+        if empty:
+            return CheckResult(
+                self.name, Status.SKIP, "no auditable dependencies", details
+            )
+        if audit_error:
+            # Manifests exist but pip-audit could not read them: "we should
+            # have checked and couldn't" is a WARN, not "nothing to check".
+            # The one exception is a manifest that declares no dependencies
+            # at all — there genuinely is nothing to audit.
+            if nothing_to_audit:
+                return CheckResult(self.name, Status.SKIP, audit_error, details)
+            details["audit_error"] = audit_error
+            if outdated:
                 details["audit_skipped"] = audit_error
+                return CheckResult(
+                    self.name, Status.WARN, f"{len(outdated)} outdated", details
+                )
+            return CheckResult(
+                self.name, Status.WARN, f"can't audit ({audit_error})", details
+            )
+        if outdated:
             return CheckResult(
                 self.name, Status.WARN, f"{len(outdated)} outdated", details
             )
@@ -178,11 +205,16 @@ class DepsCheck(Check):
             first = err.splitlines()[0] if err else "no output"
             first = _LOGGER_PREFIX.sub("", first).strip()  # ERROR:pip_audit._cli:
             if "find a supported project file" in err:
-                first = f"pip-audit cannot read {primary.name}-only projects"
-            elif "does not contain" in first and "project" in first:
-                # tool-config-only root pyproject (monorepos, hatch workspaces)
-                first = "pyproject.toml has no [project] section"
-            raise AuditError(f"pip-audit failed: {first[:100]}") from None
+                # deps are declared (setup.py install_requires) but unreadable
+                raise AuditError(f"{primary.name}-only project") from None
+            if "does not contain" in first and "project" in first:
+                # tool-config-only root pyproject (monorepos, hatch workspaces):
+                # it declares no dependencies at all, so nothing is unverified
+                raise AuditError(
+                    "pyproject.toml has no [project] section",
+                    nothing_to_audit=True,
+                ) from None
+            raise AuditError(first[:100]) from None
         names, audited = _vuln_names(payload)
         return names, audited
 

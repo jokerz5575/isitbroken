@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.2.1 — 2026-12-09
+
+Three fixes from running a 22-repo fleet through it — one of them was making
+the tool report "broken" and "not broken" for things that are neither:
+
+- **`deps` no longer calls a failed audit "nothing to check".** A manifest
+  pip-audit can't read (`setup.py`-only, a tool-config-only `pyproject`)
+  now reports `warn: can't audit (…)`, because dependencies are declared and
+  unverified. Only a manifest that declares *no* dependencies still skips.
+  Cache version bumped (`deps-v4`) — old "skip" verdicts would have stuck.
+- **`gaps` finds tests in any language's layout.** It only knew
+  `test_*.py` / `*_test.py`, so real repos were told they had no tests:
+  `test/visit_status_workflow.js`, `src/test/java/FooTest.java`,
+  `ShieldCrypt/test/test.py`. Now it matches the naming conventions of the
+  languages side projects use, plus any source file under a `test/`,
+  `tests/`, `spec/` or `__tests__` directory — while still ignoring
+  fixtures and data files, so `tests/fixtures/*.yaml` alone stays "missing
+  tests".
+- **`1 repos` → `1 repo`** in the summary line.
+
 ## 0.2.0 — 2026-12-07
 
 New **`ci`** check — the fourth question ("is CI red?") finally has an

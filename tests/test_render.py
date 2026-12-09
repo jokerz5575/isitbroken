@@ -67,6 +67,20 @@ def test_compact_clean_repo_shows_dash(capsys):
     assert "\u26a0 warn" in vigil_row  # sick repo still carries its glyph
 
 
+def test_summary_line_pluralises(capsys):
+    """'1 repos' is wrong — the summary must read '1 repo' for a single repo."""
+    render_table([_fleet()[1]], title="t", width=120)
+    out = capsys.readouterr().out
+    assert "1 repo ·" in out
+    assert "1 repos" not in out
+
+
+def test_summary_line_keeps_plural_for_many(capsys):
+    render_table(_fleet(), title="t", width=120)
+    out = capsys.readouterr().out
+    assert "2 repos" in out
+
+
 def test_markup_in_repo_name_is_escaped(capsys):
     report = _report(
         "[bold red]hax",

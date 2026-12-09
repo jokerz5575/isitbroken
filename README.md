@@ -30,13 +30,17 @@ said, and what the project is missing.
 - **ci** — the last GitHub Actions run for your branch, matched to your exact
   commit: `passed 2d ago`, `failed 171d ago`, `no run for HEAD`. Uses your
   `gh` login when there is one, works anonymously on public repos.
-- **gaps** — missing README, LICENSE, or tests.
+- **gaps** — missing README, LICENSE, or tests. Tests are found by whatever
+  the language uses: `test_*.py`, `*.spec.ts`, `FooTest.java`, a `test/`
+  directory of source files.
 
 A repo with no test suite reports `skip`, not `ok` — "nothing checked" isn't
 the same as "verified working". A fresh clone whose dependencies aren't
 installed reports `deps not installed (missing X)` instead of a failure,
 because it isn't one. CI works the same way: no workflows, a non-GitHub
-remote, or a rate-limited API reports `skip`, not a guess.
+remote, or a rate-limited API reports `skip`, not a guess. The one thing that
+does report `warn` is a manifest pip-audit can't read: dependencies are
+declared, so "we couldn't check" is not the same as "nothing to check".
 
 ---
 
