@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import math
 import os
 import signal
 import sys
@@ -185,8 +186,10 @@ def _validate(args: argparse.Namespace) -> str | None:
     """Reject hostile/accidental flag values with a usage error (rc=2)."""
     if args.jobs is not None and args.jobs < 1:
         return f"--jobs must be >= 1 (got {args.jobs})"
-    if args.timeout <= 0:
-        return f"--timeout must be > 0 (got {args.timeout:g})"
+    if not math.isfinite(args.timeout) or args.timeout <= 0:
+        # inf/nan parse as floats and would crash run_all (OverflowError)
+        # or emit 'timed out after nans' verdicts
+        return f"--timeout must be > 0 and finite (got {args.timeout:g})"
     if args.stale_days < 0:
         return f"--stale-days must be >= 0 (got {args.stale_days})"
     return None

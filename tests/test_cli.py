@@ -193,6 +193,22 @@ def test_zero_timeout_is_usage_error(tmp_path, capsys):
     assert "--timeout must be > 0" in capsys.readouterr().err
 
 
+def test_non_finite_timeout_is_usage_error(tmp_path, capsys):
+    """Hostile float values (inf/nan, also spelled 1e999) are usage errors.
+
+    argparse's type=float parses them; without this, --timeout inf crashes
+    run_all with OverflowError (raw traceback) and --timeout nan produces
+    'timed out after nans' verdicts.
+    """
+    for bad in ("inf", "nan", "1e999"):
+        rc = main(["--timeout", bad, str(tmp_path)])
+        assert rc == 2, bad
+        assert "--timeout must be > 0" in capsys.readouterr().err, bad
+    # attached form: a detached -inf looks like an unknown option to argparse
+    assert main(["--timeout=-inf", str(tmp_path)]) == 2
+    assert "--timeout must be > 0" in capsys.readouterr().err
+
+
 def test_negative_stale_days_is_usage_error(tmp_path, capsys):
     assert main(["--stale-days", "-1", str(tmp_path)]) == 2
     assert "--stale-days" in capsys.readouterr().err
