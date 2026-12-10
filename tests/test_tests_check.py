@@ -110,6 +110,30 @@ def test_env_dependent_warn_is_never_cached(make_repo, tmp_path, monkeypatch):
     assert second.status is Status.PASS
 
 
+def test_modified_tracked_file_invalidates_cache(make_repo, tmp_path):
+    """Editing a COMMITTED file without committing must not serve the stale pass.
+
+    The untracked-file and commit-change paths are pinned elsewhere; this
+    covers the third fingerprint input: `git diff HEAD` for tracked edits.
+    """
+    from conftest import git
+
+    repo = make_repo("tracked")
+    (repo / "test_t.py").write_text("def test_t():\n    assert True\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "-qm", "tests")
+    cache = Cache(tmp_path / "cache.sqlite3")
+
+    first = run_check(repo, cache=cache)
+    assert first.status is Status.PASS
+    assert first.details["cached"] is False
+
+    (repo / "test_t.py").write_text("def test_t():\n    assert False\n")  # uncommitted edit
+    second = run_check(repo, cache=cache)
+    assert second.details["cached"] is False  # diff-HEAD fingerprint must invalidate
+    assert second.status is Status.FAIL
+
+
 def test_edit_invalidates_cache(make_repo, tmp_path):
     repo = make_repo("edited")
     (repo / "test_e.py").write_text("def test_e():\n    assert True\n")

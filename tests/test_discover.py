@@ -76,6 +76,27 @@ def test_unreadable_subdir_is_pruned_not_fatal(tmp_path, make_repo):
     assert [r.name for r in found] == ["visible"]
 
 
+def test_git_internals_are_pruned_even_if_repo_probe_misses(tmp_path, monkeypatch):
+    """Defense in depth: walk never enters `.git` (junk prune), even when the
+    repo probe on the parent fails — a fake repo hiding inside `.git`
+    internals must never be reported."""
+    from isitbroken import discover as disc
+
+    nested = tmp_path / "holder" / ".git" / "nested"
+    nested.mkdir(parents=True)
+    (nested / ".git").mkdir()  # fake repo inside .git internals
+
+    real_exists = disc._exists_quiet
+
+    def probe_miss_on_holder(path):
+        if path.name == ".git" and path.parent.name == "holder":
+            return False  # simulate the repo probe failing on holder
+        return real_exists(path)
+
+    monkeypatch.setattr(disc, "_exists_quiet", probe_miss_on_holder)
+    assert disc.discover([tmp_path]) == []
+
+
 def test_unreadable_root_raises_clean_error(tmp_path):
     """An unreadable scan root reports 'not accessible', not a raw errno."""
     root = tmp_path / "locked-root"
