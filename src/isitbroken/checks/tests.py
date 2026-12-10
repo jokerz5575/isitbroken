@@ -22,7 +22,7 @@ from .base import Check, CheckResult, Repo, Status
 # Bump when run commands or result semantics change (invalidates all cache).
 # v2: --tb=short (classification needs exception text), deps-not-installed and
 #     no-tests-collected became WARN instead of FAIL
-CACHE_VERSION = "tests-v2"
+CACHE_VERSION = "tests-v3"  # v3: timeout budget is part of the key
 
 # Manifests whose mtime participates in the cache key.
 DEPS_FILES = (
@@ -186,8 +186,11 @@ class TestsCheck(Check):
 
     def _cache_key(self, repo: Repo, commit: str) -> str:
         digest = hashlib.sha256()
+        # The timeout is verdict material: a timeout FAIL's summary embeds it,
+        # so a 5s budget's "timed out" must never answer a 120s request.
         digest.update(
-            f"{CACHE_VERSION}\0{commit}\0{self._deps_mtime(repo.path)}\0".encode()
+            f"{CACHE_VERSION}\0{commit}\0{self.timeout:g}\0"
+            f"{self._deps_mtime(repo.path)}\0".encode()
         )
         digest.update(self._fingerprint(repo).encode())
         return digest.hexdigest()

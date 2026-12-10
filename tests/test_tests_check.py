@@ -5,8 +5,10 @@ from isitbroken.checks import TestsCheck
 from isitbroken.checks.base import Repo, Status
 
 
-def run_check(path, cache: Cache | None = None) -> object:
-    return TestsCheck(cache=cache).run(Repo(path=path, name=path.name))
+def run_check(path, cache: Cache | None = None, timeout: float = 120.0) -> object:
+    return TestsCheck(cache=cache, timeout=timeout).run(
+        Repo(path=path, name=path.name)
+    )
 
 
 def test_no_tests_detected(make_repo):
@@ -56,6 +58,29 @@ def test_cache_hit_skips_rerun(make_repo, tmp_path):
     assert second.status is Status.PASS
     assert second.details["cached"] is True
     assert second.summary == first.summary
+
+
+def test_timeout_budget_is_part_of_cache_key(make_repo, tmp_path):
+    """A verdict computed under one --timeout must not be served to another.
+
+    The summary embeds the budget ("timed out after 1s"), so serving it to a
+    patient run both lies about the verdict and about the number.
+    """
+    repo = make_repo("slow")
+    (repo / "test_slow.py").write_text(
+        "import time\n\n\ndef test_slow():\n    time.sleep(3)\n"
+    )
+    cache = Cache(tmp_path / "cache.sqlite3")
+
+    impatient = run_check(repo, cache=cache, timeout=1)
+    assert impatient.status is Status.FAIL
+    assert "timed out after 1s" in impatient.summary
+    assert impatient.details["cached"] is False
+
+    patient = run_check(repo, cache=cache, timeout=10)
+    assert patient.details["cached"] is False  # key must differ by timeout
+    assert patient.status is Status.PASS
+    assert "timed out" not in patient.summary
 
 
 def test_edit_invalidates_cache(make_repo, tmp_path):
