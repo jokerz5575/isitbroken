@@ -84,7 +84,7 @@ def test_summary_line_keeps_plural_for_many(capsys):
 def test_markup_in_repo_name_is_escaped(capsys):
     report = _report(
         "[bold red]hax",
-        CheckResult("git", Status.WARN, "dirty", {"age_days": 1.0, "stale": False}),
+        CheckResult("git", Status.NOTE, "dirty", {"age_days": 1.0, "stale": False}),
     )
     render_table([report], width=80)
     out = capsys.readouterr().out
@@ -131,23 +131,26 @@ def test_compact_layout_includes_note_findings(capsys):
 
 
 def test_summary_segments_follow_status_order(capsys):
-    """Mixed statuses segment in _ORDER: pass, note, warn, fail, error, skip."""
+    """Summary segments appear in _ORDER: pass, note, warn, fail, error, skip."""
     render_table(
         [
-            _report("warn-repo", CheckResult("tests", Status.WARN, "deps not installed")),
+            _report("fail-repo", CheckResult("tests", Status.FAIL, "2 failed")),
             _report(
                 "ok-repo",
                 CheckResult("git", Status.PASS, "clean", {"age_days": 0.1, "stale": False}),
             ),
+            _report("skip-repo", CheckResult("deps", Status.SKIP, "no deps declared")),
+            _report("warn-repo", CheckResult("tests", Status.WARN, "deps not installed")),
+            _report("error-repo", CheckResult("ci", Status.ERROR, "boom")),
             _report("note-repo", CheckResult("gaps", Status.NOTE, "missing: license")),
         ],
         title="t",
         width=120,
     )
     out = capsys.readouterr().out
-    summary = next(ln for ln in out.splitlines() if "3 repos" in ln)
+    summary = next(ln for ln in out.splitlines() if "6 repos" in ln)
     labels = [seg.split()[-1] for seg in summary.split(" \u00b7 ")[1:]]
-    assert labels == ["ok", "note", "warn"]  # _ORDER prefix, not report order
+    assert labels == ["ok", "note", "warn", "fail", "error", "skip"]  # _ORDER, not report order
 
 
 def test_stale_age_cell_keeps_dim_cyan_markup():

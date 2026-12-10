@@ -40,9 +40,9 @@ def test_warn_beats_note():
 
 def test_report_status_and_branch_fallback():
     report = RepoReport(
-        repo=_repo(), results=[CheckResult("git", Status.WARN, "dirty", {"branch": "dev"})]
+        repo=_repo(), results=[CheckResult("git", Status.NOTE, "dirty", {"branch": "dev"})]
     )
-    assert report.status is Status.WARN
+    assert report.status is Status.NOTE
     assert report.branch == "dev"
     assert report.get("git") is not None
     assert report.get("nope") is None
