@@ -2,9 +2,10 @@
 
 ## 0.3.1 — 2026-12-10
 
-Six bugs from pointing adversarial probes and a final review pass at it —
-an unreadable directory, a Ctrl-C in the middle of a scan, hostile
-`--timeout` values, and three cache/import defects:
+Seven bugs from pointing adversarial probes, a final review pass, and the
+release smoke test at it — an unreadable directory, a Ctrl-C in the middle
+of a scan, hostile `--timeout` values, a false "tests failed" from a
+missing test command, and three cache/import defects:
 
 - **One unreadable directory no longer kills the whole scan.** A folder
   with restrictive permissions used to abort discovery with a raw Python
@@ -25,6 +26,10 @@ an unreadable directory, a Ctrl-C in the middle of a scan, hostile
 - **Hostile `--timeout` values are usage errors.** `--timeout inf`
   crashed the scan with a raw traceback and `--timeout nan` produced
   `timed out after nans` verdicts; both now exit 2 with a clear message.
+- **A missing test command is a warning, not a failure.** `make test`
+  invoking a command that isn't on PATH died with `Error 127` before any
+  test ran and was reported as `✗ failed (exit 2)` — the suite as broken
+  when it never ran; it now reports `⚠ pytest not installed`.
 - Package metadata: dropped the deprecated license classifier (the SPDX
   `license` field is what PyPI reads now).
 
