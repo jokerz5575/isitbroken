@@ -134,3 +134,22 @@ def test_git_failure_is_error(make_repo, monkeypatch):
     result = run_check(repo)
     assert result.status is Status.ERROR
     assert "fatal: oops" in result.summary
+
+
+def test_whitespace_git_error_is_clean_error_not_a_crash(tmp_path):
+    """A whitespace-only git stderr must not raise — the Check contract
+    says implementations never raise, and `"".splitlines()[0]` didn't hold.
+
+    The IndexError previously escaped as ERROR "IndexError: ..." from the
+    runner; the check reports a clean ERROR itself.
+    """
+
+    class BrokenGit(GitCheck):
+        def _git(self, repo, *args):
+            return subprocess.CompletedProcess(
+                args, returncode=2, stdout="", stderr="\n"
+            )
+
+    result = BrokenGit().run(Repo(path=tmp_path, name="x"))
+    assert result.status is Status.ERROR
+    assert "IndexError" not in result.summary
