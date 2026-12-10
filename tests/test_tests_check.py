@@ -5,8 +5,10 @@ from isitbroken.checks import TestsCheck
 from isitbroken.checks.base import Repo, Status
 
 
-def run_check(path, cache: Cache | None = None) -> object:
-    return TestsCheck(cache=cache).run(Repo(path=path, name=path.name))
+def run_check(path, cache: Cache | None = None, timeout: float = 120.0) -> object:
+    return TestsCheck(cache=cache, timeout=timeout).run(
+        Repo(path=path, name=path.name)
+    )
 
 
 def test_no_tests_detected(make_repo):
@@ -14,6 +16,20 @@ def test_no_tests_detected(make_repo):
     result = run_check(repo)
     assert result.status is Status.SKIP
     assert "no tests" in result.summary
+
+
+def test_make_recipe_missing_command_is_warn_not_fail(make_repo):
+    """`make test` whose command isn't on PATH dies with Error 127 before any
+    test runs — that's "can't verify" (warn), not "tests are broken" (fail).
+
+    Reproduced live against vigil: `$(PYTEST)` unresolvable → make exit 2 →
+    reported as FAIL "failed (exit 2)".
+    """
+    repo = make_repo("make-missing")
+    (repo / "Makefile").write_text("test:\n\tdefinitely_not_a_command_xyz\n")
+    result = run_check(repo)
+    assert result.status is Status.WARN
+    assert "definitely_not_a_command_xyz not installed" in result.summary
 
 
 def test_passing_pytest_suite(make_repo):
@@ -56,6 +72,80 @@ def test_cache_hit_skips_rerun(make_repo, tmp_path):
     assert second.status is Status.PASS
     assert second.details["cached"] is True
     assert second.summary == first.summary
+
+
+def test_timeout_budget_is_part_of_cache_key(make_repo, tmp_path):
+    """A verdict computed under one --timeout must not be served to another.
+
+    The summary embeds the budget ("timed out after 1s"), so serving it to a
+    patient run both lies about the verdict and about the number.
+    """
+    repo = make_repo("slow")
+    (repo / "test_slow.py").write_text(
+        "import time\n\n\ndef test_slow():\n    time.sleep(3)\n"
+    )
+    cache = Cache(tmp_path / "cache.sqlite3")
+
+    impatient = run_check(repo, cache=cache, timeout=1)
+    assert impatient.status is Status.FAIL
+    assert "timed out after 1s" in impatient.summary
+    assert impatient.details["cached"] is False
+
+    patient = run_check(repo, cache=cache, timeout=10)
+    assert patient.details["cached"] is False  # key must differ by timeout
+    assert patient.status is Status.PASS
+    assert "timed out" not in patient.summary
+
+
+def test_env_dependent_warn_is_never_cached(make_repo, tmp_path, monkeypatch):
+    """'pytest not installed' describes this machine, not the commit.
+
+    A scan from an environment without pytest must not poison later scans
+    from healthy environments (organic repro: stripped-PATH run, then a
+    normal run served the WARN with cached: True).
+    """
+    repo = make_repo("envful")
+    (repo / "test_env.py").write_text("def test_env():\n    assert True\n")
+    cache = Cache(tmp_path / "cache.sqlite3")
+
+    with monkeypatch.context() as m:
+        m.setattr(
+            TestsCheck,
+            "_detect",
+            lambda self, root: ("pytest", ["no-such-runner-for-isitbroken"]),
+        )
+        first = run_check(repo, cache=cache)
+    assert first.status is Status.WARN
+    assert "not installed" in first.summary
+    assert first.details["cached"] is False
+
+    second = run_check(repo, cache=cache)  # healthy env: pytest really exists
+    assert second.details["cached"] is False  # WARN must not have been stored
+    assert second.status is Status.PASS
+
+
+def test_modified_tracked_file_invalidates_cache(make_repo, tmp_path):
+    """Editing a COMMITTED file without committing must not serve the stale pass.
+
+    The untracked-file and commit-change paths are pinned elsewhere; this
+    covers the third fingerprint input: `git diff HEAD` for tracked edits.
+    """
+    from conftest import git
+
+    repo = make_repo("tracked")
+    (repo / "test_t.py").write_text("def test_t():\n    assert True\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "-qm", "tests")
+    cache = Cache(tmp_path / "cache.sqlite3")
+
+    first = run_check(repo, cache=cache)
+    assert first.status is Status.PASS
+    assert first.details["cached"] is False
+
+    (repo / "test_t.py").write_text("def test_t():\n    assert False\n")  # uncommitted edit
+    second = run_check(repo, cache=cache)
+    assert second.details["cached"] is False  # diff-HEAD fingerprint must invalidate
+    assert second.status is Status.FAIL
 
 
 def test_edit_invalidates_cache(make_repo, tmp_path):

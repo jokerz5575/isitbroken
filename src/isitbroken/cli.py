@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import math
+import os
+import signal
 import sys
 from pathlib import Path
 
@@ -107,6 +110,22 @@ def _normalize_argv(argv: list[str]) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    try:
+        return _main(argv)
+    except KeyboardInterrupt:
+        # Ctrl-C: a clean one-liner, never a raw traceback. A second Ctrl-C
+        # (users mash it when nothing seems to happen) must not interrupt
+        # the exit itself.
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        print("interrupted", file=sys.stderr)
+        sys.stdout.flush()
+        sys.stderr.flush()
+        # Hard exit: worker threads may still be blocked in a test run, and
+        # a normal sys.exit would hang at interpreter shutdown joining them.
+        os._exit(130)
+
+
+def _main(argv: list[str] | None = None) -> int:
     raw = list(sys.argv[1:]) if argv is None else list(argv)
     args = build_parser().parse_args(_normalize_argv(raw))
 
@@ -115,12 +134,15 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     path = Path(args.path).expanduser()
-    if path.exists() and not path.is_dir():
-        print(f"error: not a directory: {path}", file=sys.stderr)
-        return 2
+    try:
+        if path.exists() and not path.is_dir():
+            print(f"error: not a directory: {path}", file=sys.stderr)
+            return 2
+    except OSError:
+        pass  # unreadable — discover() reports it as a clean error
     try:
         repos = discover([path])
-    except FileNotFoundError as exc:
+    except (FileNotFoundError, PermissionError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
@@ -164,8 +186,10 @@ def _validate(args: argparse.Namespace) -> str | None:
     """Reject hostile/accidental flag values with a usage error (rc=2)."""
     if args.jobs is not None and args.jobs < 1:
         return f"--jobs must be >= 1 (got {args.jobs})"
-    if args.timeout <= 0:
-        return f"--timeout must be > 0 (got {args.timeout:g})"
+    if not math.isfinite(args.timeout) or args.timeout <= 0:
+        # inf/nan parse as floats and would crash run_all (OverflowError)
+        # or emit 'timed out after nans' verdicts
+        return f"--timeout must be > 0 and finite (got {args.timeout:g})"
     if args.stale_days < 0:
         return f"--stale-days must be >= 0 (got {args.stale_days})"
     return None

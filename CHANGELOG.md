@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.3.1 — 2026-12-10
+
+Seven bugs from pointing adversarial probes, a final review pass, and the
+release smoke test at it — an unreadable directory, a Ctrl-C in the middle
+of a scan, hostile `--timeout` values, a false "tests failed" from a
+missing test command, and three cache/import defects:
+
+- **One unreadable directory no longer kills the whole scan.** A folder
+  with restrictive permissions used to abort discovery with a raw Python
+  traceback; now it's skipped (or reported as a clean `error: path not
+  accessible` when it's the scan root itself).
+- **Single test files collect again.** Running `pytest
+  tests/test_discover.py` on its own died on a circular import that the
+  full suite had been hiding through import order.
+- **`--timeout` is part of the test cache key.** A `timed out after 5s`
+  verdict from a quick scan could be served to a later `--timeout 120`
+  run of the same commit.
+- **Test verdicts from a broken environment don't stick.** "pytest not
+  installed" seen in one scan was cached and shown to healthy scans
+  until the next commit; only pass/fail/skip verdicts are cached now.
+- **Ctrl-C exits cleanly.** Interrupting a scan printed a raw traceback
+  (and could wait out stuck workers); it now prints `interrupted` and
+  exits 130.
+- **Hostile `--timeout` values are usage errors.** `--timeout inf`
+  crashed the scan with a raw traceback and `--timeout nan` produced
+  `timed out after nans` verdicts; both now exit 2 with a clear message.
+- **A missing test command is a warning, not a failure.** `make test`
+  invoking a command that isn't on PATH died with `Error 127` before any
+  test ran and was reported as `✗ failed (exit 2)` — the suite as broken
+  when it never ran; it now reports `⚠ pytest not installed`.
+- Package metadata: dropped the deprecated license classifier (the SPDX
+  `license` field is what PyPI reads now).
+
 ## 0.3.0 — 2026-12-09
 
 `warn` had stopped meaning anything. Missing a README, a LICENSE, or being a
