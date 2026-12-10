@@ -231,3 +231,67 @@ def test_unreadable_path_exits_two_without_traceback(tmp_path, capsys):
     assert rc == 2
     assert "error:" in err
     assert "Traceback" not in err
+
+
+def test_keyboard_interrupt_is_clean_exit_130(monkeypatch, capsys, make_repo):
+    """Ctrl-C mid-scan: 'interrupted' on stderr, rc=130, no traceback.
+
+    The hard exit (os._exit) matters: worker threads may still be blocked in
+    a test run, and a normal sys.exit would hang at interpreter shutdown
+    joining them.
+    """
+    import pytest
+
+    from isitbroken import cli
+
+    def boom(*_args, **_kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli, "run_all", boom)
+    # don't let the real handler leave THIS process ignoring SIGINT
+    monkeypatch.setattr(cli.signal, "signal", lambda *_args, **_kwargs: None)
+    exited: list[int] = []
+
+    def fake_exit(code: int) -> None:
+        exited.append(code)
+        raise SystemExit(code)
+
+    monkeypatch.setattr(cli.os, "_exit", fake_exit)
+
+    with pytest.raises(SystemExit) as excinfo:
+        cli.main(["doctor", str(make_repo("ctrlc"))])
+    assert excinfo.value.code == 130
+    assert exited == [130]
+    err = capsys.readouterr().err
+    assert "interrupted" in err
+    assert "Traceback" not in err
+
+
+def test_real_sigint_mid_scan_exits_130_promptly(tmp_path, make_repo):
+    """End-to-end: a real SIGINT during a scan exits promptly and cleanly."""
+    import signal
+    import time
+
+    repo = make_repo("sigint")
+    (repo / "test_slow.py").write_text(
+        "import time\n\n\ndef test_slow():\n    time.sleep(15)\n"
+    )
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "isitbroken", "check", str(repo), "--timeout", "60"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        # background/CI shells can inherit SIGINT=ignore; force the real default
+        preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
+    )
+    try:
+        time.sleep(2.0)
+        proc.send_signal(signal.SIGINT)
+        _out, err = proc.communicate(timeout=10)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.communicate()
+    assert proc.returncode == 130
+    assert "interrupted" in err
+    assert "Traceback" not in err

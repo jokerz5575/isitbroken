@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import os
+import signal
 import sys
 from pathlib import Path
 
@@ -107,6 +109,22 @@ def _normalize_argv(argv: list[str]) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    try:
+        return _main(argv)
+    except KeyboardInterrupt:
+        # Ctrl-C: a clean one-liner, never a raw traceback. A second Ctrl-C
+        # (users mash it when nothing seems to happen) must not interrupt
+        # the exit itself.
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        print("interrupted", file=sys.stderr)
+        sys.stdout.flush()
+        sys.stderr.flush()
+        # Hard exit: worker threads may still be blocked in a test run, and
+        # a normal sys.exit would hang at interpreter shutdown joining them.
+        os._exit(130)
+
+
+def _main(argv: list[str] | None = None) -> int:
     raw = list(sys.argv[1:]) if argv is None else list(argv)
     args = build_parser().parse_args(_normalize_argv(raw))
 
