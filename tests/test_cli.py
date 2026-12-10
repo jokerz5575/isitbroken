@@ -204,7 +204,7 @@ def test_non_finite_timeout_is_usage_error(tmp_path, capsys):
         rc = main(["--timeout", bad, str(tmp_path)])
         assert rc == 2, bad
         assert "--timeout must be > 0" in capsys.readouterr().err, bad
-    # attached form: a detached -inf looks like an unknown option to argparse
+    # attached form: argparse rejects a detached -inf ("expected one argument")
     assert main(["--timeout=-inf", str(tmp_path)]) == 2
     assert "--timeout must be > 0" in capsys.readouterr().err
 
@@ -284,7 +284,15 @@ def test_keyboard_interrupt_is_clean_exit_130(monkeypatch, capsys, make_repo):
 
 
 def test_real_sigint_mid_scan_exits_130_promptly(tmp_path, make_repo):
-    """End-to-end: a real SIGINT during a scan exits promptly and cleanly."""
+    """End-to-end: a real SIGINT during a scan exits promptly and cleanly.
+
+    The scan's start is observed via the cache file the CLI creates before
+    running checks — a blind sleep can deliver SIGINT before the interpreter
+    is ready on a loaded machine. The child runs in its own process group so
+    the orphaned pytest grandchild (the documented tool-only-SIGINT
+    limitation) is cleaned up with it.
+    """
+    import os
     import signal
     import time
 
@@ -292,19 +300,30 @@ def test_real_sigint_mid_scan_exits_130_promptly(tmp_path, make_repo):
     (repo / "test_slow.py").write_text(
         "import time\n\n\ndef test_slow():\n    time.sleep(15)\n"
     )
+    cache_file = tmp_path / "cache.sqlite3"
     proc = subprocess.Popen(
         [sys.executable, "-m", "isitbroken", "check", str(repo), "--timeout", "60"],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
+        env={**os.environ, "ISITBROKEN_CACHE": str(cache_file)},
+        start_new_session=True,
         # background/CI shells can inherit SIGINT=ignore; force the real default
         preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
     )
     try:
-        time.sleep(2.0)
+        deadline = time.monotonic() + 20
+        while not cache_file.exists():
+            assert proc.poll() is None, f"child died before the scan: {proc.returncode}"
+            assert time.monotonic() < deadline, "scan never started"
+            time.sleep(0.05)
         proc.send_signal(signal.SIGINT)
         _out, err = proc.communicate(timeout=10)
     finally:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)  # grandchild too
+        except (ProcessLookupError, PermissionError):
+            pass
         if proc.poll() is None:
             proc.kill()
             proc.communicate()

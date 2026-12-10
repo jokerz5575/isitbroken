@@ -116,7 +116,10 @@ def main(argv: list[str] | None = None) -> int:
         # Ctrl-C: a clean one-liner, never a raw traceback. A second Ctrl-C
         # (users mash it when nothing seems to happen) must not interrupt
         # the exit itself.
-        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        try:
+            signal.signal(signal.SIGINT, signal.SIG_IGN)
+        except ValueError:  # not the main thread (library use) — nothing to reset
+            pass
         print("interrupted", file=sys.stderr)
         sys.stdout.flush()
         sys.stderr.flush()
