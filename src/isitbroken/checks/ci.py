@@ -27,7 +27,7 @@ from pathlib import Path
 
 from .. import __version__
 from ..cache import Cache
-from .base import Check, CheckResult, Repo, Status
+from .base import Check, CheckResult, MAX_SUMMARY_LEN, Repo, Status
 
 # Bump when key derivation or result semantics change.
 CACHE_VERSION = "ci-v1"
@@ -94,7 +94,7 @@ class CiCheck(Check):
         if proc.returncode != 0:
             msg = (proc.stderr or proc.stdout or "git remote failed").strip()
             first = (msg.splitlines() or ["git remote failed"])[0]
-            return CheckResult(self.name, Status.ERROR, first[:120])
+            return CheckResult(self.name, Status.ERROR, first[:MAX_SUMMARY_LEN])
         remotes = _remote_urls(proc.stdout)
         target = next((t for t in (_github_target(r) for r in remotes) if t), None)
         if target is None:
@@ -398,4 +398,4 @@ def _ago(days: float | None) -> str:
 
 def _reason(exc: BaseException) -> str:
     inner = getattr(exc, "reason", exc)
-    return (str(inner) or type(inner).__name__)[:120]
+    return (str(inner) or type(inner).__name__)[:MAX_SUMMARY_LEN]

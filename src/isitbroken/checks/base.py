@@ -7,6 +7,10 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 
+# Summary text is truncated to this many characters — a pathological error
+# message must not blow up the table or the JSON payload.
+MAX_SUMMARY_LEN = 160
+
 
 class Status(StrEnum):
     """Outcome of a single check. Severity ordering lives in `rank`."""

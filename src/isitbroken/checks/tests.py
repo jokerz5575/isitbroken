@@ -17,7 +17,7 @@ from itertools import islice
 from pathlib import Path
 
 from ..cache import Cache
-from .base import Check, CheckResult, Repo, Status
+from .base import Check, CheckResult, MAX_SUMMARY_LEN, Repo, Status
 
 # Bump when run commands or result semantics change (invalidates all cache).
 # v2: --tb=short (classification needs exception text), deps-not-installed and
@@ -154,7 +154,10 @@ class TestsCheck(Check):
             )
         except OSError as exc:
             return CheckResult(
-                self.name, Status.ERROR, f"cannot run {runner}: {exc}"[:160], details
+                self.name,
+                Status.ERROR,
+                f"cannot run {runner}: {exc}"[:MAX_SUMMARY_LEN],
+                details,
             )
 
         output = (proc.stdout or "") + (proc.stderr or "")

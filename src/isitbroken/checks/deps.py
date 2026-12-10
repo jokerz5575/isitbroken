@@ -18,7 +18,7 @@ import sys
 from pathlib import Path
 
 from ..cache import Cache
-from .base import Check, CheckResult, Repo, Status
+from .base import Check, CheckResult, MAX_SUMMARY_LEN, Repo, Status
 
 # Bump whenever key derivation or result semantics change.
 # v4: an audit we could not perform is a WARN, not a SKIP — v3 cached those
@@ -214,7 +214,7 @@ class DepsCheck(Check):
                     "pyproject.toml has no [project] section",
                     nothing_to_audit=True,
                 ) from None
-            raise AuditError(first[:100]) from None
+            raise AuditError(first[:MAX_SUMMARY_LEN]) from None
         names, audited = _vuln_names(payload)
         return names, audited
 
