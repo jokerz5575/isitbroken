@@ -18,7 +18,7 @@ from .discover import discover
 from .render import render_json, render_table
 from .runner import run_all
 
-COMMANDS = frozenset({"doctor", "check"})
+_COMMANDS = frozenset({"doctor", "check"})
 _NO_INJECT = frozenset({"-h", "--help", "--version"})
 
 
@@ -104,7 +104,7 @@ def _normalize_argv(argv: list[str]) -> list[str]:
     """Allow flag-first usage: `isitbroken --json ~/code` -> `doctor --json ~/code`."""
     if not argv:
         return ["doctor"]
-    if argv[0] in COMMANDS or argv[0] in _NO_INJECT:
+    if argv[0] in _COMMANDS or argv[0] in _NO_INJECT:
         return argv
     return ["doctor", *argv]
 
@@ -177,9 +177,12 @@ def _main(argv: list[str] | None = None) -> int:
     else:
         render_table(reports, title=f"isitbroken \u00b7 {path.resolve()}")
 
-    failed = any(r.status in (Status.FAIL, Status.ERROR) for r in reports)
-    stricted = args.strict and any(r.status in (Status.WARN, Status.NOTE) for r in reports)
-    return 1 if (failed or stricted) else 0
+    # exit contract: fail/error always exit 1; --strict promotes warn/note too
+    if any(r.status in (Status.FAIL, Status.ERROR) for r in reports):
+        return 1
+    if args.strict and any(r.status in (Status.WARN, Status.NOTE) for r in reports):
+        return 1
+    return 0
 
 
 def _validate(args: argparse.Namespace) -> str | None:

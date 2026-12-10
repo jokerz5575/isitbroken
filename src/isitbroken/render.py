@@ -12,7 +12,7 @@ from rich.markup import escape
 from rich.table import Table
 
 from . import __version__
-from .checks.base import RepoReport, Status
+from .checks.base import CheckResult, RepoReport, Status
 
 GLYPH = {
     Status.PASS: "\u2713",
@@ -83,7 +83,7 @@ def _measure(table: Table) -> int:
     return max((len(line) for line in buf.getvalue().splitlines()), default=0)
 
 
-def _age_cell(git) -> str:
+def _age_cell(git: CheckResult | None) -> str:
     age_days = git.details.get("age_days") if git else None
     cell = escape(_age(age_days))
     if git and git.details.get("stale"):
@@ -196,10 +196,15 @@ def _build_compact(
     return table
 
 
-def _summary_line(reports: list[RepoReport]) -> str:
+def _counts_by_status(reports: list[RepoReport]) -> dict[Status, int]:
     counts = {status: 0 for status in Status}
     for report in reports:
         counts[report.status] += 1
+    return counts
+
+
+def _summary_line(reports: list[RepoReport]) -> str:
+    counts = _counts_by_status(reports)
     n = len(reports)
     parts = [f"[bold]{n} repo{'' if n == 1 else 's'}[/]"]
     for status in _ORDER:
@@ -211,9 +216,7 @@ def _summary_line(reports: list[RepoReport]) -> str:
 
 
 def render_json(reports: list[RepoReport], *, root: str) -> str:
-    counts = {status: 0 for status in Status}
-    for report in reports:
-        counts[report.status] += 1
+    counts = _counts_by_status(reports)
     payload = {
         "tool": "isitbroken",
         "version": __version__,

@@ -183,14 +183,9 @@ class TestsCheck(Check):
         # dies before any test runs — same "can't verify" as a missing runner,
         # not a failure of the suite.
         if proc.returncode != 0:
-            missing_cmd = _missing_command(output)
-            if missing_cmd is not None:
-                return CheckResult(
-                    self.name,
-                    Status.WARN,
-                    f"{missing_cmd} not installed" if missing_cmd else "test command not found",
-                    details,
-                )
+            not_found = _missing_command_summary(output)
+            if not_found is not None:
+                return CheckResult(self.name, Status.WARN, not_found, details)
         if proc.returncode == 0:
             return CheckResult(self.name, Status.PASS, _counts(output) or "passed", details)
         if proc.returncode == 5:
@@ -282,13 +277,16 @@ def _make_test_target(path: Path) -> bool:
     return any(re.match(r"^[ \t]*test[ \t]*::?", line) for line in text.splitlines())
 
 
-def _missing_command(output: str) -> str | None:
-    """Command name from a not-found failure, '' when only make's Error 127
-    matched, or None when the output shows no command-not-found failure."""
+def _missing_command_summary(output: str) -> str | None:
+    """WARN summary for a command-not-found failure, else None.
+
+    GNU make reports `make: foo: No such file or directory` + `Error 127`;
+    a shell recipe reports `foo: not found` / `foo: command not found`.
+    """
     match = _MAKE_ENOENT_RE.search(output) or _SHELL_NOT_FOUND_RE.search(output)
     if match:
-        return match.group(1)
-    return "" if _MAKE_ERROR_127_RE.search(output) else None
+        return f"{match.group(1)} not installed"
+    return "test command not found" if _MAKE_ERROR_127_RE.search(output) else None
 
 
 def _pytest_detectable(root: Path) -> bool:
