@@ -9,7 +9,6 @@ import os
 from fnmatch import fnmatch
 from pathlib import Path
 
-from ..discover import SKIP_DIRS
 from .base import Check, CheckResult, Repo, Status
 
 README_NAMES = ("README.md", "README.rst", "README.txt", "README", "readme.md")
@@ -117,6 +116,8 @@ def _has_tests(repo: Repo) -> bool:
     ``tests/fixtures/permissive-policy.yaml`` leaves a repo "missing tests".
     Walks with SKIP_DIRS pruning so caches/venvs are never searched.
     """
+    from ..discover import SKIP_DIRS  # deferred: discover imports checks.base (load-time cycle)
+
     root = repo.path
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
