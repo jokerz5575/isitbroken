@@ -115,12 +115,15 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     path = Path(args.path).expanduser()
-    if path.exists() and not path.is_dir():
-        print(f"error: not a directory: {path}", file=sys.stderr)
-        return 2
+    try:
+        if path.exists() and not path.is_dir():
+            print(f"error: not a directory: {path}", file=sys.stderr)
+            return 2
+    except OSError:
+        pass  # unreadable — discover() reports it as a clean error
     try:
         repos = discover([path])
-    except FileNotFoundError as exc:
+    except (FileNotFoundError, PermissionError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 

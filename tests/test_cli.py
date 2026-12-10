@@ -216,3 +216,18 @@ def test_python_dash_m_entrypoint():
     )
     assert proc.returncode == 0
     assert "isitbroken" in proc.stdout
+
+
+def test_unreadable_path_exits_two_without_traceback(tmp_path, capsys):
+    """An unreadable scan path must be a clean rc=2 error, never a traceback."""
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    locked.chmod(0o000)
+    try:
+        rc = main(["doctor", str(locked)])
+    finally:
+        locked.chmod(0o755)
+    err = capsys.readouterr().err
+    assert rc == 2
+    assert "error:" in err
+    assert "Traceback" not in err

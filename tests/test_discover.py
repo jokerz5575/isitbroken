@@ -61,3 +61,28 @@ def test_submodules_inside_repos_are_not_double_counted(tmp_path, make_repo):
     (sub / ".git").mkdir()  # fake nested repo / submodule checkout
     found = discover([tmp_path])
     assert [r.name for r in found] == ["outer"]
+
+
+def test_unreadable_subdir_is_pruned_not_fatal(tmp_path, make_repo):
+    """A directory we can't stat must not abort the scan (EACCES on .git probe)."""
+    make_repo("visible")
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    locked.chmod(0o000)
+    try:
+        found = discover([tmp_path])
+    finally:
+        locked.chmod(0o755)
+    assert [r.name for r in found] == ["visible"]
+
+
+def test_unreadable_root_raises_clean_error(tmp_path):
+    """An unreadable scan root reports 'not accessible', not a raw errno."""
+    root = tmp_path / "locked-root"
+    root.mkdir()
+    root.chmod(0o000)
+    try:
+        with pytest.raises(PermissionError, match="not accessible"):
+            discover([root])
+    finally:
+        root.chmod(0o755)

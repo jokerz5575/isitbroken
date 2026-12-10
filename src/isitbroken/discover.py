@@ -35,6 +35,30 @@ SKIP_DIRS = frozenset(
 )
 
 
+def _exists_quiet(path: Path) -> bool:
+    """Like Path.exists(), but an unreadable path counts as absent.
+
+    Path.exists() propagates PermissionError (EACCES is not in its
+    ignored-errors list), which would abort a whole scan because of one
+    unreadable directory.
+    """
+    try:
+        return path.exists()
+    except OSError:
+        return False
+
+
+def _require_listable(root: Path) -> None:
+    """Raise a clean, catchable error if the scan root can't be listed."""
+    try:
+        with os.scandir(root):
+            pass
+    except (FileNotFoundError, NotADirectoryError):
+        raise FileNotFoundError(f"path does not exist: {root}") from None
+    except OSError as exc:
+        raise PermissionError(f"path not accessible: {root}") from exc
+
+
 def discover(roots: list[Path]) -> list[Repo]:
     """Return repos found under roots.
 
@@ -42,20 +66,20 @@ def discover(roots: list[Path]) -> list[Repo]:
     - Repos are not descended into, so nested clones and submodules
       don't double-count.
     - Junk directories in SKIP_DIRS are pruned.
+    - Unreadable directories are skipped, never fatal.
     """
     found: list[Repo] = []
     seen: set[Path] = set()
 
     for root in roots:
         root = Path(root).expanduser().resolve()
-        if not root.exists():
-            raise FileNotFoundError(f"path does not exist: {root}")
-        if (root / ".git").exists():
+        _require_listable(root)
+        if _exists_quiet(root / ".git"):
             _add(found, seen, root)
             continue
         for dirpath, dirnames, _filenames in os.walk(root, followlinks=False):
             current = Path(dirpath)
-            if (current / ".git").exists():
+            if _exists_quiet(current / ".git"):
                 _add(found, seen, current)
                 dirnames[:] = []  # never descend into a repo (submodules, nested clones)
                 continue
@@ -65,7 +89,7 @@ def discover(roots: list[Path]) -> list[Repo]:
             for d in dirnames:
                 if d in SKIP_DIRS:
                     continue
-                if (current / d / ".git").exists():
+                if _exists_quiet(current / d / ".git"):
                     _add(found, seen, current / d)
                 else:
                     kept.append(d)
