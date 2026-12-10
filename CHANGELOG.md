@@ -2,9 +2,9 @@
 
 ## Unreleased
 
-Five bugs from pointing adversarial probes at it — fixtures with no
-commits, an unreadable directory, dead networks, bad tokens, and Ctrl-C
-in the middle of a scan:
+Six bugs from pointing adversarial probes and a final review pass at it —
+an unreadable directory, a Ctrl-C in the middle of a scan, hostile
+`--timeout` values, and three cache/import defects:
 
 - **One unreadable directory no longer kills the whole scan.** A folder
   with restrictive permissions used to abort discovery with a raw Python
@@ -22,6 +22,9 @@ in the middle of a scan:
 - **Ctrl-C exits cleanly.** Interrupting a scan printed a raw traceback
   (and could wait out stuck workers); it now prints `interrupted` and
   exits 130.
+- **Hostile `--timeout` values are usage errors.** `--timeout inf`
+  crashed the scan with a raw traceback and `--timeout nan` produced
+  `timed out after nans` verdicts; both now exit 2 with a clear message.
 - Package metadata: dropped the deprecated license classifier (the SPDX
   `license` field is what PyPI reads now).
 
