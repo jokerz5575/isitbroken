@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **A failing `git status` no longer crashes the git check.** When git's
+  error output was whitespace only, the check raised `IndexError` and the
+  row showed `error · IndexError: ...`; it now reports
+  `error · git status failed`.
+- **Ctrl-C cleanup no longer assumes the main thread.** Calling `main()`
+  from library code on another thread turned the interrupt path into a
+  `ValueError` traceback; the signal reset is now best-effort.
+
 ## 0.3.1 — 2026-12-10
 
 Seven bugs from pointing adversarial probes, a final review pass, and the
