@@ -18,6 +18,20 @@ def test_no_tests_detected(make_repo):
     assert "no tests" in result.summary
 
 
+def test_make_recipe_missing_command_is_warn_not_fail(make_repo):
+    """`make test` whose command isn't on PATH dies with Error 127 before any
+    test runs — that's "can't verify" (warn), not "tests are broken" (fail).
+
+    Reproduced live against vigil: `$(PYTEST)` unresolvable → make exit 2 →
+    reported as FAIL "failed (exit 2)".
+    """
+    repo = make_repo("make-missing")
+    (repo / "Makefile").write_text("test:\n\tdefinitely_not_a_command_xyz\n")
+    result = run_check(repo)
+    assert result.status is Status.WARN
+    assert "definitely_not_a_command_xyz not installed" in result.summary
+
+
 def test_passing_pytest_suite(make_repo):
     repo = make_repo("tested")
     (repo / "test_ok.py").write_text("def test_ok():\n    assert 1 == 1\n")

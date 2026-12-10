@@ -22,7 +22,9 @@ from .base import Check, CheckResult, Repo, Status
 # Bump when run commands or result semantics change (invalidates all cache).
 # v2: --tb=short (classification needs exception text), deps-not-installed and
 #     no-tests-collected became WARN instead of FAIL
-CACHE_VERSION = "tests-v3"  # v3: timeout budget is part of the key
+# v3: timeout budget is part of the key
+# v4: recipe command-not-found (make/sh, Error 127) is WARN, not FAIL
+CACHE_VERSION = "tests-v4"
 
 # Manifests whose mtime participates in the cache key.
 DEPS_FILES = (
@@ -47,6 +49,12 @@ TEST_TIMEOUT = 120.0
 _COUNT_RE = re.compile(r"(\d+)\s+(passed|failed|errors?|skipped|xfailed|xpassed)")
 _MISSING_MODULE_RE = re.compile(r"No module named ['\"]([^'\"]+)['\"]")
 _PYTEST_MISSING = "No module named pytest"
+# Command-not-found failures: GNU make execs the recipe directly and reports
+# `make: foo: No such file or directory` + `Error 127`; a shell recipe reports
+# `sh: 1: foo: not found` / `bash: foo: command not found`.
+_MAKE_ENOENT_RE = re.compile(r"make: (\S+): No such file or directory\s*$", re.M)
+_SHELL_NOT_FOUND_RE = re.compile(r"(\S+): (?:command not found|not found)\s*$", re.M)
+_MAKE_ERROR_127_RE = re.compile(r"Error 127")
 
 
 class TestsCheck(Check):
@@ -168,6 +176,18 @@ class TestsCheck(Check):
                 f"deps not installed (missing {module})",
                 details,
             )
+        # A recipe command that isn't on PATH (make/sh "not found", Error 127)
+        # dies before any test runs — same "can't verify" as a missing runner,
+        # not a failure of the suite.
+        if proc.returncode != 0:
+            missing_cmd = _missing_command(output)
+            if missing_cmd is not None:
+                return CheckResult(
+                    self.name,
+                    Status.WARN,
+                    f"{missing_cmd} not installed" if missing_cmd else "test command not found",
+                    details,
+                )
         if proc.returncode == 0:
             return CheckResult(self.name, Status.PASS, _counts(output) or "passed", details)
         if proc.returncode == 5:
@@ -257,6 +277,15 @@ def _make_test_target(path: Path) -> bool:
     except OSError:
         return False
     return any(re.match(r"^[ \t]*test[ \t]*::?", line) for line in text.splitlines())
+
+
+def _missing_command(output: str) -> str | None:
+    """Command name from a not-found failure, '' when only make's Error 127
+    matched, or None when the output shows no command-not-found failure."""
+    match = _MAKE_ENOENT_RE.search(output) or _SHELL_NOT_FOUND_RE.search(output)
+    if match:
+        return match.group(1)
+    return "" if _MAKE_ERROR_127_RE.search(output) else None
 
 
 def _pytest_detectable(root: Path) -> bool:
