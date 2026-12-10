@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.1 — 2026-12-10
 
 Six bugs from pointing adversarial probes and a final review pass at it —
 an unreadable directory, a Ctrl-C in the middle of a scan, hostile
