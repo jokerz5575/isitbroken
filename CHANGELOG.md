@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.2 — 2026-12-11
 
 - **A failing `git status` no longer crashes the git check.** When git's
   error output was whitespace only, the check raised `IndexError` and the
