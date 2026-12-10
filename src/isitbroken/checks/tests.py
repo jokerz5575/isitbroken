@@ -77,7 +77,16 @@ class TestsCheck(Check):
                 )
 
         result = self._detect_and_run(repo)
-        if self.cache is not None:
+        # Only verdicts the cache key determines are stored: PASS/FAIL/SKIP
+        # depend on the tree at this commit (+ timeout, in the key), while
+        # WARNs like "pytest not installed"/"deps not installed" and ERRORs
+        # describe this machine or moment — caching them poisons healthy
+        # environments until the commit changes.
+        if self.cache is not None and result.status in (
+            Status.PASS,
+            Status.FAIL,
+            Status.SKIP,
+        ):
             self.cache.put(
                 str(repo.path), key, result.status.value, result.summary, result.details
             )

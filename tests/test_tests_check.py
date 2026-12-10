@@ -83,6 +83,33 @@ def test_timeout_budget_is_part_of_cache_key(make_repo, tmp_path):
     assert "timed out" not in patient.summary
 
 
+def test_env_dependent_warn_is_never_cached(make_repo, tmp_path, monkeypatch):
+    """'pytest not installed' describes this machine, not the commit.
+
+    A scan from an environment without pytest must not poison later scans
+    from healthy environments (organic repro: stripped-PATH run, then a
+    normal run served the WARN with cached: True).
+    """
+    repo = make_repo("envful")
+    (repo / "test_env.py").write_text("def test_env():\n    assert True\n")
+    cache = Cache(tmp_path / "cache.sqlite3")
+
+    with monkeypatch.context() as m:
+        m.setattr(
+            TestsCheck,
+            "_detect",
+            lambda self, root: ("pytest", ["no-such-runner-for-isitbroken"]),
+        )
+        first = run_check(repo, cache=cache)
+    assert first.status is Status.WARN
+    assert "not installed" in first.summary
+    assert first.details["cached"] is False
+
+    second = run_check(repo, cache=cache)  # healthy env: pytest really exists
+    assert second.details["cached"] is False  # WARN must not have been stored
+    assert second.status is Status.PASS
+
+
 def test_edit_invalidates_cache(make_repo, tmp_path):
     repo = make_repo("edited")
     (repo / "test_e.py").write_text("def test_e():\n    assert True\n")
