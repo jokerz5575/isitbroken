@@ -168,6 +168,8 @@ class DepsCheck(Check):
                 )
         vulns, audited = self._audit(repo, manifests)
         if self.cache is not None:
+            # payload storage, not a verdict row: the read side uses only
+            # details["audited"] / details["vulnerabilities"]
             self.cache.put(
                 str(repo.path),
                 key,
@@ -233,7 +235,12 @@ class DepsCheck(Check):
             data = json.loads(proc.stdout)
         except json.JSONDecodeError:
             return None
-        return sorted(str(item.get("name", "?")) for item in data)
+        if not isinstance(data, list):
+            return None
+        parsed = [item for item in data if isinstance(item, dict)]
+        if data and not parsed:
+            return None  # payload isn't what pip usually prints — don't claim zero
+        return sorted(str(item.get("name", "?")) for item in parsed)
 
     # -- subprocess seam (tests override this) -----------------------------
 

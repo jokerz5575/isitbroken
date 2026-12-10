@@ -39,14 +39,15 @@ GIT_TIMEOUT = 15  # local git is fast — this is a hang guard
 RUN_WINDOW = 20  # runs fetched per query, filtered to the branch
 
 # GitHub's terminal conclusions, split by what they mean for the repo.
-FAIL_CONCLUSIONS = frozenset({"failure", "timed_out", "startup_failure"})
-WARN_CONCLUSIONS = frozenset({"cancelled", "action_required"})
+# The sets are the verb-map keys, so the two can't drift apart.
 FAIL_VERB = {
     "failure": "failed",
     "timed_out": "timed out",
     "startup_failure": "startup failure",
 }
 WARN_VERB = {"cancelled": "cancelled", "action_required": "action required"}
+FAIL_CONCLUSIONS = frozenset(FAIL_VERB)
+WARN_CONCLUSIONS = frozenset(WARN_VERB)
 
 
 class CiUnavailable(Exception):
@@ -191,7 +192,7 @@ class CiCheck(Check):
             return CheckResult(
                 self.name,
                 Status.WARN,
-                _phrase(WARN_VERB[run.conclusion or ""], run),
+                _phrase(WARN_VERB.get(run.conclusion or "", "warned"), run),
                 _run_details(target, branch, run),
             )
         passed = [r for r in head if r.conclusion == "success"]

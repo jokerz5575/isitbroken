@@ -13,6 +13,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+# test_results is a historical name: it stores every check's verdicts.
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS test_results (
     repo TEXT NOT NULL,
