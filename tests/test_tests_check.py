@@ -233,3 +233,33 @@ def test_no_tests_collected_is_warn(make_repo):
     result = run_check(repo)
     assert result.status is Status.WARN
     assert result.summary == "no tests collected"
+
+
+def test_error_is_never_cached(make_repo, tmp_path, monkeypatch):
+    """An ERROR describes a broken invocation or moment, not the commit.
+
+    Same contract as the env-dependent WARNs above (and the run() comment):
+    only PASS/FAIL/SKIP may be stored, or a one-off spawn failure would be
+    served to later scans as the commit's verdict.
+    """
+    from isitbroken.checks import tests as tests_mod
+
+    repo = make_repo("errored")
+    (repo / "test_err.py").write_text("def test_err():\n    assert True\n")
+    cache = Cache(tmp_path / "cache.sqlite3")
+    real_run = tests_mod.subprocess.run
+
+    def flaky(*args, **kwargs):
+        if args[0][0] == "git":
+            return real_run(*args, **kwargs)
+        raise OSError("cannot spawn")
+
+    with monkeypatch.context() as m:
+        m.setattr(tests_mod.subprocess, "run", flaky)
+        first = run_check(repo, cache=cache)
+    assert first.status is Status.ERROR
+    assert first.details["cached"] is False
+
+    second = run_check(repo, cache=cache)  # healthy invocation
+    assert second.details["cached"] is False  # ERROR must not have been stored
+    assert second.status is Status.PASS

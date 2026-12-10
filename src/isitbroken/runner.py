@@ -6,7 +6,7 @@ import logging
 import os
 from concurrent.futures import ThreadPoolExecutor, wait
 
-from .checks.base import Check, CheckResult, Repo, RepoReport, Status
+from .checks.base import Check, CheckResult, Repo, RepoReport, MAX_SUMMARY_LEN, Status
 
 log = logging.getLogger(__name__)
 
@@ -64,4 +64,5 @@ def _run_one(check: Check, repo: Repo) -> CheckResult:
         return check.run(repo)
     except Exception as exc:  # noqa: BLE001 — a crashing check must not kill the scan
         log.exception("check %s crashed on %s", check.name, repo.path)
-        return CheckResult(check.name, Status.ERROR, f"{type(exc).__name__}: {exc}"[:160])
+        summary = f"{type(exc).__name__}: {exc}"
+        return CheckResult(check.name, Status.ERROR, summary[:MAX_SUMMARY_LEN])

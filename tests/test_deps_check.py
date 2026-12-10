@@ -405,3 +405,22 @@ def test_generic_audit_error_strips_logger_prefix(make_repo):
     result = GenericErr().run(Repo(path=repo, name=repo.name))
     assert result.status is Status.WARN
     assert result.summary == "can't audit (some odd failure)"
+
+
+def test_outdated_tolerates_unexpected_pip_json_shape(make_repo, monkeypatch):
+    """Malformed `pip list --format=json` output degrades to "no data",
+    never a crash out of the check (the runner would report an
+    AttributeError as ERROR)."""
+    repo = make_repo("weird-pip")
+    pip = repo / ".venv" / "bin" / "pip"
+    pip.parent.mkdir(parents=True)
+    pip.write_text("")
+
+    check = DepsCheck()
+    for weird in ('{"unexpected": true}', "[1, 2]", "null"):
+
+        def fake_run(*cmd, cwd=None, _out=weird):
+            return subprocess.CompletedProcess(cmd, 0, stdout=_out, stderr="")
+
+        monkeypatch.setattr(check, "_run", fake_run)
+        assert check._outdated(Repo(path=repo, name=repo.name)) is None

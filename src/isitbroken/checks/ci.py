@@ -27,7 +27,7 @@ from pathlib import Path
 
 from .. import __version__
 from ..cache import Cache
-from .base import Check, CheckResult, Repo, Status
+from .base import Check, CheckResult, MAX_SUMMARY_LEN, Repo, Status
 
 # Bump when key derivation or result semantics change.
 CACHE_VERSION = "ci-v1"
@@ -39,14 +39,15 @@ GIT_TIMEOUT = 15  # local git is fast — this is a hang guard
 RUN_WINDOW = 20  # runs fetched per query, filtered to the branch
 
 # GitHub's terminal conclusions, split by what they mean for the repo.
-FAIL_CONCLUSIONS = frozenset({"failure", "timed_out", "startup_failure"})
-WARN_CONCLUSIONS = frozenset({"cancelled", "action_required"})
+# The sets are the verb-map keys, so the two can't drift apart.
 FAIL_VERB = {
     "failure": "failed",
     "timed_out": "timed out",
     "startup_failure": "startup failure",
 }
 WARN_VERB = {"cancelled": "cancelled", "action_required": "action required"}
+FAIL_CONCLUSIONS = frozenset(FAIL_VERB)
+WARN_CONCLUSIONS = frozenset(WARN_VERB)
 
 
 class CiUnavailable(Exception):
@@ -94,7 +95,7 @@ class CiCheck(Check):
         if proc.returncode != 0:
             msg = (proc.stderr or proc.stdout or "git remote failed").strip()
             first = (msg.splitlines() or ["git remote failed"])[0]
-            return CheckResult(self.name, Status.ERROR, first[:120])
+            return CheckResult(self.name, Status.ERROR, first[:MAX_SUMMARY_LEN])
         remotes = _remote_urls(proc.stdout)
         target = next((t for t in (_github_target(r) for r in remotes) if t), None)
         if target is None:
@@ -191,7 +192,7 @@ class CiCheck(Check):
             return CheckResult(
                 self.name,
                 Status.WARN,
-                _phrase(WARN_VERB[run.conclusion or ""], run),
+                _phrase(WARN_VERB.get(run.conclusion or "", "warned"), run),
                 _run_details(target, branch, run),
             )
         passed = [r for r in head if r.conclusion == "success"]
@@ -398,4 +399,4 @@ def _ago(days: float | None) -> str:
 
 def _reason(exc: BaseException) -> str:
     inner = getattr(exc, "reason", exc)
-    return (str(inner) or type(inner).__name__)[:120]
+    return (str(inner) or type(inner).__name__)[:MAX_SUMMARY_LEN]

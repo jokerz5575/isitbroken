@@ -5,7 +5,7 @@ from __future__ import annotations
 import subprocess
 import time
 
-from .base import Check, CheckResult, Repo, Status
+from .base import Check, CheckResult, MAX_SUMMARY_LEN, Repo, Status
 
 GIT_TIMEOUT = 15  # seconds; local git is fast — this is a hang guard
 
@@ -41,7 +41,8 @@ class GitCheck(Check):
             )
         if status.returncode != 0:
             msg = (status.stderr or status.stdout or "git status failed").strip()
-            return CheckResult(self.name, Status.ERROR, msg.splitlines()[0][:120])
+            first = (msg.splitlines() or ["git status failed"])[0]
+            return CheckResult(self.name, Status.ERROR, first[:MAX_SUMMARY_LEN])
 
         details: dict = {}
         problems: list[str] = []

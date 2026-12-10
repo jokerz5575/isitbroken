@@ -18,7 +18,7 @@ import sys
 from pathlib import Path
 
 from ..cache import Cache
-from .base import Check, CheckResult, Repo, Status
+from .base import Check, CheckResult, MAX_SUMMARY_LEN, Repo, Status
 
 # Bump whenever key derivation or result semantics change.
 # v4: an audit we could not perform is a WARN, not a SKIP — v3 cached those
@@ -168,6 +168,8 @@ class DepsCheck(Check):
                 )
         vulns, audited = self._audit(repo, manifests)
         if self.cache is not None:
+            # payload storage, not a verdict row: the read side uses only
+            # details["audited"] / details["vulnerabilities"]
             self.cache.put(
                 str(repo.path),
                 key,
@@ -214,7 +216,7 @@ class DepsCheck(Check):
                     "pyproject.toml has no [project] section",
                     nothing_to_audit=True,
                 ) from None
-            raise AuditError(first[:100]) from None
+            raise AuditError(first[:MAX_SUMMARY_LEN]) from None
         names, audited = _vuln_names(payload)
         return names, audited
 
@@ -233,7 +235,12 @@ class DepsCheck(Check):
             data = json.loads(proc.stdout)
         except json.JSONDecodeError:
             return None
-        return sorted(str(item.get("name", "?")) for item in data)
+        if not isinstance(data, list):
+            return None
+        parsed = [item for item in data if isinstance(item, dict)]
+        if data and not parsed:
+            return None  # payload isn't what pip usually prints — don't claim zero
+        return sorted(str(item.get("name", "?")) for item in parsed)
 
     # -- subprocess seam (tests override this) -----------------------------
 
