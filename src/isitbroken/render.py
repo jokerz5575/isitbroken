@@ -14,6 +14,7 @@ from rich.table import Table
 
 from . import __version__
 from .checks.base import CheckResult, RepoReport, Status
+from .history import Change
 
 GLYPH = {
     Status.PASS: "\u2713",
@@ -248,6 +249,28 @@ def build_payload(reports: list[RepoReport], root: str) -> dict:
 
 def render_json(reports: list[RepoReport], *, root: str) -> str:
     return json.dumps(build_payload(reports, root), indent=2, default=str)
+
+
+# -- changes: what moved -----------------------------------------------------
+
+def _status_glyph(value: str | None) -> str:
+    try:
+        return GLYPH[Status(value)]
+    except (ValueError, TypeError):
+        return " "
+
+
+def render_changes(changes: list[Change], unchanged: int, since_label: str) -> None:
+    """One line per moved repo: `✗→✓ vigil  tests: fail → pass`."""
+    console = Console()
+    console.print(f"[bold]Changed[/] ({escape(since_label)})")
+    for c in changes:
+        note = " · ".join(c.lines) or f"({c.kind})"
+        console.print(
+            f"  {_status_glyph(c.before)}→{_status_glyph(c.after)} "
+            f"{escape(c.repo)}  [dim]{escape(note)}[/]"
+        )
+    console.print(f"[dim]{unchanged} unchanged[/]")
 
 
 # -- why: the evidence view --------------------------------------------------

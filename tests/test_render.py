@@ -239,3 +239,26 @@ def test_why_shows_evidence_for_deps_ci_git_gaps(capsys):
     assert "https://github.com/x/y/actions/runs/1" in out
     assert "dirty: 7" in out
     assert "license, tests" in out
+
+
+def test_render_changes_formats_transitions(capsys):
+    from isitbroken.history import Change
+    from isitbroken.render import render_changes
+
+    changes = [
+        Change(
+            repo="vigil",
+            path="/c/vigil",
+            kind="changed",
+            before="fail",
+            after="pass",
+            lines=("tests: fail → pass",),
+        )
+    ]
+    render_changes(changes, unchanged=20, since_label="last 7 days")
+    out = capsys.readouterr().out
+    assert "✗→✓" in out
+    assert "vigil" in out
+    assert "tests: fail → pass" in out
+    assert "20 unchanged" in out
+    assert "last 7 days" in out

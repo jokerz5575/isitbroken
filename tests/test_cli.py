@@ -397,3 +397,27 @@ def test_why_exit_contract_matches_check(tmp_path, make_repo, capsys):
     (noted / "file.txt").write_text("x\n")  # dirty → git note
     assert main(["why", str(tmp_path / "noted")]) == 0
     assert main(["why", "--strict", str(tmp_path / "noted")]) == 1
+
+
+def test_changes_without_baseline_says_so_honestly(tmp_path, make_repo, monkeypatch, capsys):
+    from isitbroken.history import History
+
+    monkeypatch.setenv("ISITBROKEN_CACHE", str(tmp_path / "cache.sqlite3"))
+    make_repo("solo")
+    rc = main(["changes", str(tmp_path)])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "no baseline yet" in out
+    assert len(History(tmp_path / "cache.sqlite3").snapshots()) == 1  # recorded
+
+
+def test_changes_records_its_scan_and_exits_zero(tmp_path, make_repo, monkeypatch, capsys):
+    """`changes` is a report: even a failing fleet exits 0 (gates use doctor)."""
+    from isitbroken.history import History
+
+    monkeypatch.setenv("ISITBROKEN_CACHE", str(tmp_path / "cache.sqlite3"))
+    broken = make_repo("broken")
+    (broken / "test_b.py").write_text("def test_b():\n    assert False\n")
+    rc = main(["changes", str(tmp_path)])
+    assert rc == 0
+    assert len(History(tmp_path / "cache.sqlite3").snapshots()) == 1

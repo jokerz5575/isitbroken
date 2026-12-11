@@ -7,19 +7,20 @@ import math
 import os
 import signal
 import sys
+import time
 from pathlib import Path
 
 from . import __version__
 from .cache import Cache
 from .checks import CiCheck, DepsCheck, GapsCheck, GitCheck, TestsCheck
-from .checks.base import Check, Status
+from .checks.base import Check, RepoReport, Status
 from .checks.ci import CI_TIMEOUT
 from .discover import discover
 from .history import History
-from .render import build_payload, render_json, render_table, render_why
+from .render import build_payload, render_changes, render_json, render_table, render_why
 from .runner import run_all
 
-_COMMANDS = frozenset({"doctor", "check", "why"})
+_COMMANDS = frozenset({"doctor", "check", "why", "changes"})
 _NO_INJECT = frozenset({"-h", "--help", "--version"})
 
 
@@ -43,11 +44,23 @@ def build_parser() -> argparse.ArgumentParser:
     why = sub.add_parser("why", help="show the evidence behind one repo's verdict")
     _add_scan_args(why, default_path=None, output_flags=False)
 
+    changes = sub.add_parser(
+        "changes", help="what changed since a baseline (needs scan history)"
+    )
+    _add_scan_args(changes, default_path=".", output_flags=False, strict=False)
+    changes.add_argument(
+        "--days", type=int, default=7, metavar="N", help="compare against N days ago (default: 7)"
+    )
+
     return parser
 
 
 def _add_scan_args(
-    parser: argparse.ArgumentParser, default_path: str | None, *, output_flags: bool = True
+    parser: argparse.ArgumentParser,
+    default_path: str | None,
+    *,
+    output_flags: bool = True,
+    strict: bool = True,
 ) -> None:
     if default_path is not None:
         parser.add_argument(
@@ -67,11 +80,12 @@ def _add_scan_args(
         metavar="N",
         help="days since last commit before a repo is stale (default: 30)",
     )
-    parser.add_argument(
-        "--strict",
-        action="store_true",
-        help="treat notes and warnings as failures (exit 1 and --attention)",
-    )
+    if strict:
+        parser.add_argument(
+            "--strict",
+            action="store_true",
+            help="treat notes and warnings as failures (exit 1 and --attention)",
+        )
     parser.add_argument("--jobs", type=int, default=None, metavar="N", help="parallel workers (default: auto)")
     parser.add_argument(
         "--timeout",
@@ -196,6 +210,9 @@ def _main(argv: list[str] | None = None) -> int:
         root_str = str(path.resolve())
         History().record(root_str, build_payload(reports, root_str))
 
+    if args.command == "changes":
+        return _cmd_changes(args, path, reports)
+
     if getattr(args, "attention", False):
         threshold = Status.NOTE if args.strict else Status.WARN
         reports = [r for r in reports if r.status.rank >= threshold.rank]
@@ -215,6 +232,20 @@ def _main(argv: list[str] | None = None) -> int:
     return 0
 
 
+def _cmd_changes(args: argparse.Namespace, path: Path, reports: list[RepoReport]) -> int:
+    """Diff the fresh scan against the baseline; a report, so always rc 0."""
+    hist = History()
+    if len(hist.snapshots()) <= 1:  # only the scan we just recorded
+        print("no baseline yet — this scan is recorded; ask again after your next scan")
+        return 0
+    cutoff = time.time() - args.days * 86400
+    changes = hist.changes(path, cutoff, build_payload(reports, str(path.resolve())))
+    moved = {c.path for c in changes}
+    unchanged = sum(1 for r in reports if str(r.repo.path) not in moved)
+    render_changes(changes, unchanged=unchanged, since_label=f"last {args.days} days")
+    return 0
+
+
 def _validate(args: argparse.Namespace) -> str | None:
     """Reject hostile/accidental flag values with a usage error (rc=2)."""
     if args.jobs is not None and args.jobs < 1:
@@ -225,6 +256,8 @@ def _validate(args: argparse.Namespace) -> str | None:
         return f"--timeout must be > 0 and finite (got {args.timeout:g})"
     if args.stale_days < 0:
         return f"--stale-days must be >= 0 (got {args.stale_days})"
+    if getattr(args, "days", 0) < 0:
+        return f"--days must be >= 0 (got {args.days})"
     return None
 
 

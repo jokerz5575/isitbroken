@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .cache import default_cache_path
+from .checks.base import Status
 
 MAX_AGE_DAYS = 90
 MAX_SCANS_PER_ROOT = 200
@@ -33,6 +34,82 @@ class Snapshot:
     created_at: float
     root: str
     repos: dict[str, dict]
+
+
+# The only detail values `changes` compares. Raw summary text is never
+# compared: it embeds run-varying text (ages, durations) and would make
+# every snapshot look changed.
+TRACKED = {
+    "git": ("dirty", "ahead", "behind"),
+    "tests": ("failed", "passed"),
+    "deps": ("vulnerabilities", "outdated"),
+}
+
+
+@dataclass(slots=True, frozen=True)
+class Change:
+    repo: str
+    path: str
+    kind: str  # "changed" | "appeared" | "disappeared"
+    before: str | None
+    after: str | None
+    lines: tuple[str, ...]
+
+
+def _tracked(check: dict) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for key in TRACKED.get(check.get("name", ""), ()):
+        value = (check.get("details") or {}).get(key)
+        if isinstance(value, bool):
+            continue
+        if isinstance(value, list):
+            out[key] = len(value)
+        elif isinstance(value, (int, float)):
+            out[key] = int(value)
+    return out
+
+
+def _status_rank(value: str | None) -> int:
+    try:
+        return Status(value).rank
+    except (ValueError, TypeError):
+        return -1
+
+
+def _diff(before: dict, after: dict) -> Change | None:
+    """One Change when a shared check flipped status or moved a counter.
+
+    Checks present on only one side are skipped (partial scans): a missing
+    check is never reported as a change.
+    """
+    bchecks = {
+        c["name"]: c for c in before.get("checks", []) if isinstance(c, dict) and "name" in c
+    }
+    lines: list[str] = []
+    achecks = {
+        c["name"]: c for c in after.get("checks", []) if isinstance(c, dict) and "name" in c
+    }
+    for name, acheck in achecks.items():
+        bcheck = bchecks.get(name)
+        if bcheck is None:
+            continue
+        if bcheck.get("status") != acheck.get("status"):
+            lines.append(f"{name}: {bcheck.get('status')} → {acheck.get('status')}")
+            continue
+        bc, ac = _tracked(bcheck), _tracked(acheck)
+        for key in TRACKED.get(name, ()):
+            if bc.get(key, 0) != ac.get(key, 0):
+                lines.append(f"{name}: {bc.get(key, 0)} {key} → {ac.get(key, 0)} {key}")
+    if not lines and before.get("status") == after.get("status"):
+        return None
+    return Change(
+        repo=str(after.get("name") or before.get("name")),
+        path=str(after.get("path") or before.get("path")),
+        kind="changed",
+        before=before.get("status"),
+        after=after.get("status"),
+        lines=tuple(lines),
+    )
 
 
 class History:
@@ -91,4 +168,67 @@ class History:
                 if isinstance(entry, dict) and "path" in entry
             }
             out.append(Snapshot(created_at=created_at, root=root, repos=repos))
+        return out
+
+    def changes(self, scope: Path, cutoff: float, current: dict) -> list[Change]:
+        """What moved for repos under `scope` between baseline and `current`.
+
+        Baseline per repo = newest snapshot at or before `cutoff`; when the
+        history is younger than the window, the repo's oldest snapshot stands
+        in, so the first run compares against the first scan. Repos with no
+        history at all are "appeared"; baseline repos missing from the fresh
+        scan are "disappeared". Sorted worst transition first.
+        """
+        scope = Path(scope).resolve()
+        baselines: dict[str, tuple[float, dict]] = {}
+        oldest: dict[str, tuple[float, dict]] = {}
+        for snap in self.snapshots():
+            for path, entry in snap.repos.items():
+                if not Path(path).is_relative_to(scope):
+                    continue
+                if snap.created_at <= cutoff:
+                    if path not in baselines or snap.created_at > baselines[path][0]:
+                        baselines[path] = (snap.created_at, entry)
+                if path not in oldest or snap.created_at < oldest[path][0]:
+                    oldest[path] = (snap.created_at, entry)
+
+        current_repos = {
+            str(e["path"]): e
+            for e in current.get("repos", [])
+            if isinstance(e, dict)
+            and "path" in e
+            and Path(str(e["path"])).is_relative_to(scope)
+        }
+
+        out: list[Change] = []
+        for path, entry in current_repos.items():
+            base = baselines.get(path) or oldest.get(path)
+            if base is None:
+                out.append(
+                    Change(
+                        repo=str(entry.get("name") or path),
+                        path=path,
+                        kind="appeared",
+                        before=None,
+                        after=entry.get("status"),
+                        lines=(),
+                    )
+                )
+            else:
+                diff = _diff(base[1], entry)
+                if diff is not None:
+                    out.append(diff)
+        for path, (when, entry) in oldest.items():
+            if path not in current_repos:
+                out.append(
+                    Change(
+                        repo=str(entry.get("name") or path),
+                        path=path,
+                        kind="disappeared",
+                        before=entry.get("status"),
+                        after=None,
+                        lines=(),
+                    )
+                )
+        out.sort(key=lambda c: max(_status_rank(c.before), _status_rank(c.after)), reverse=True)
         return out

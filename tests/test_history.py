@@ -52,3 +52,115 @@ def test_payload_matches_render_json_document():
     assert build_payload([report], "/x") == json.loads(
         render_json([report], root="/x")
     )
+
+
+def entry(name, path, status, checks):
+    return {
+        "name": name,
+        "path": path,
+        "branch": "main",
+        "status": status,
+        "checks": [
+            {"name": n, "status": s, "summary": summary, "details": details}
+            for n, s, summary, details in checks
+        ],
+    }
+
+
+def current_payload(*entries):
+    return {"tool": "isitbroken", "root": "/code", "repos": list(entries)}
+
+
+def test_status_transition_counts_as_changed(tmp_path):
+    hist = History(tmp_path / "db.sqlite3")
+    base = 1_700_000_000.0
+    hist.record(
+        "/code",
+        current_payload(
+            entry("vigil", "/code/vigil", "fail", [("tests", "fail", "1 failed", {"failed": 1, "passed": 0})])
+        ),
+        now=base,
+    )
+    current = current_payload(
+        entry("vigil", "/code/vigil", "pass", [("tests", "pass", "1 passed", {"failed": 0, "passed": 1})])
+    )
+    out = hist.changes(Path("/code"), cutoff=base + 10, current=current)
+    assert len(out) == 1
+    assert out[0].kind == "changed"
+    assert (out[0].before, out[0].after) == ("fail", "pass")
+    assert out[0].lines == ("tests: fail → pass",)
+
+
+def test_counter_movement_counts_as_changed(tmp_path):
+    hist = History(tmp_path / "db.sqlite3")
+    base = 1_700_000_000.0
+    hist.record(
+        "/code",
+        current_payload(
+            entry("vigil", "/code/vigil", "fail", [("tests", "fail", "2 failed", {"failed": 2, "passed": 10})])
+        ),
+        now=base,
+    )
+    current = current_payload(
+        entry("vigil", "/code/vigil", "fail", [("tests", "fail", "12 failed", {"failed": 12, "passed": 10})])
+    )
+    out = hist.changes(Path("/code"), cutoff=base + 10, current=current)
+    assert len(out) == 1
+    assert out[0].lines == ("tests: 2 failed → 12 failed",)
+
+
+def test_summary_text_drift_alone_is_not_changed(tmp_path):
+    """Run-varying text (ages, durations) must not count as change — or
+    every snapshot looks changed (Review Focus 2)."""
+    hist = History(tmp_path / "db.sqlite3")
+    base = 1_700_000_000.0
+    hist.record(
+        "/code",
+        current_payload(
+            entry("vigil", "/code/vigil", "fail", [("tests", "fail", "failed 3d ago", {"failed": 1, "duration_s": 1.0})])
+        ),
+        now=base,
+    )
+    current = current_payload(
+        entry("vigil", "/code/vigil", "fail", [("tests", "fail", "failed 4d ago", {"failed": 1, "duration_s": 9.9})])
+    )
+    assert hist.changes(Path("/code"), cutoff=base + 10, current=current) == []
+
+
+def test_appeared_and_disappeared(tmp_path):
+    hist = History(tmp_path / "db.sqlite3")
+    base = 1_700_000_000.0
+    hist.record(
+        "/code",
+        current_payload(entry("old", "/code/old", "warn", [("deps", "warn", "1 outdated", {})])),
+        now=base,
+    )
+    current = current_payload(entry("fresh", "/code/fresh", "note", [("git", "note", "dirty", {})]))
+    out = hist.changes(Path("/code"), cutoff=base + 10, current=current)
+    kinds = {c.repo: c for c in out}
+    assert set(kinds) == {"fresh", "old"}
+    assert kinds["fresh"].kind == "appeared"
+    assert kinds["fresh"].after == "note"
+    assert kinds["old"].kind == "disappeared"
+    assert kinds["old"].before == "warn"
+
+
+def test_scope_filters_repos_by_path(tmp_path):
+    """History is repo-keyed: a subpath of a scanned root finds its repos —
+    no ghost 'no scans' answers (Review Focus 3)."""
+    hist = History(tmp_path / "db.sqlite3")
+    base = 1_700_000_000.0
+    hist.record(
+        "/code",
+        current_payload(
+            entry("vigil", "/code/vigil", "fail", [("tests", "fail", "1 failed", {})]),
+            entry("other", "/code/other", "fail", [("tests", "fail", "1 failed", {})]),
+        ),
+        now=base,
+    )
+    current = current_payload(
+        entry("vigil", "/code/vigil", "pass", [("tests", "pass", "1 passed", {})]),
+        entry("other", "/code/other", "pass", [("tests", "pass", "1 passed", {})]),
+    )
+    out = hist.changes(Path("/code/vigil"), cutoff=base + 10, current=current)
+    assert [c.repo for c in out] == ["vigil"]
