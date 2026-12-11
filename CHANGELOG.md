@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.4.1 — 2026-12-11
+
+- **The tests check sees what `gaps` already sees.** They used to disagree
+  on screen ("has tests" vs "no tests detected"); now one shared rule
+  decides, and a repo with test files but nothing to run them reports
+  `warn · tests found (N files) but no runner` — unverifiable, not
+  invisible. On my own fleet that turned 3 silent "no tests detected"
+  rows into honest warnings (ShieldCrypt's `test/test.py`, the Clinvio
+  demo app, and nucleus's 50 test files).
+- **Runners for real stacks.** `npm test`, `composer test`, `phpunit` and
+  `go test ./...` join tox/make/pytest — selected only by what the repo
+  declares (a script, a phpunit.xml, a go.mod), never "try X on
+  everything". npm's `npm init` placeholder declares no suite and falls
+  through to the warning above.
+- **A run that says "nothing ran" is never a pass.** A run whose output
+  says so (`No tests executed`, `No tests found`, `no test files`) reports
+  `warn · no tests collected` whatever exit code the runner picked — and
+  a runner whose empty-run phrasing isn't in that list still passes
+  (extending the list is follow-up work).
+
 ## 0.4.0 — 2026-12-11
 
 Three new commands that finish the loop the scan starts:

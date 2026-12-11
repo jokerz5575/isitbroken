@@ -8,6 +8,7 @@ invalidates it, so a stale pass can never mask a real failure.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import subprocess
@@ -17,6 +18,7 @@ from itertools import islice
 from pathlib import Path
 
 from ..cache import Cache
+from ..testfiles import find_test_files
 from .base import Check, CheckResult, MAX_SUMMARY_LEN, Repo, Status
 
 # Bump when run commands or result semantics change (invalidates all cache).
@@ -25,7 +27,8 @@ from .base import Check, CheckResult, MAX_SUMMARY_LEN, Repo, Status
 # v3: timeout budget is part of the key
 # v4: recipe command-not-found (make/sh, Error 127) is WARN, not FAIL
 # v5: details carry failed/passed counts (why evidence, changes counters)
-CACHE_VERSION = "tests-v5"
+# v6: test material with no runnable suite is WARN (WP1); runner chain grew
+CACHE_VERSION = "tests-v6"
 
 # Manifests whose mtime participates in the cache key.
 DEPS_FILES = (
@@ -47,9 +50,17 @@ ARTIFACT_DIRS = frozenset(
 ARTIFACT_SUFFIXES = (".pyc", ".pyo")
 
 TEST_TIMEOUT = 120.0
-_COUNT_RE = re.compile(r"(\d+)\s+(passed|failed|errors?|skipped|xfailed|xpassed)")
+# passing/failing included for mocha-style runners: their counts are the
+# evidence that keeps a real run out of the empty-suite warn
+_COUNT_RE = re.compile(r"(\d+)\s+(passed|failed|errors?|skipped|xfailed|xpassed|passing|failing)")
 _MISSING_MODULE_RE = re.compile(r"No module named ['\"]([^'\"]+)['\"]")
 _PYTEST_MISSING = "No module named pytest"
+# "Nothing ran" markers across runners (phpunit exits 0 on them, jest
+# exits 1) — the verdict is WARN regardless of exit code (spec WP2b).
+_NO_TESTS_RE = re.compile(r"no tests (executed|found|collected)|no test files", re.I)
+# Evidence that tests did run: result lines (go prints "[no test files]"
+# for untested packages alongside real ones) or the counts above.
+_RESULT_LINE_RE = re.compile(r"^(?:ok|OK|PASS|FAIL|---)", re.M)
 # Command-not-found failures: GNU make execs the recipe directly and reports
 # `make: foo: No such file or directory` + `Error 127`; a shell recipe reports
 # `sh: 1: foo: not found` / `bash: foo: command not found`.
@@ -112,6 +123,16 @@ class TestsCheck(Check):
         )
         if makefile is not None and _make_test_target(makefile):
             return "make", ["make", "test"]
+        # Ecosystem runners: only declared scripts / standard runner files
+        # (design anti-goal — never "try X on everything").
+        if _scripts_test(root / "package.json") is not None:
+            return "npm", ["npm", "test"]
+        if _scripts_test(root / "composer.json") is not None:
+            return "composer", ["composer", "test"]
+        if (root / "phpunit.xml").exists() or (root / "phpunit.xml.dist").exists():
+            return "phpunit", _phpunit_cmd(root)
+        if (root / "go.mod").exists():
+            return "go", ["go", "test", "./..."]
         if _pytest_detectable(root):
             return "pytest", [
                 *_pytest_python(root),
@@ -128,6 +149,17 @@ class TestsCheck(Check):
         started = time.monotonic()
         plan = self._detect(repo.path)
         if plan is None:
+            # Test material with nothing to run it is "can't verify", not
+            # "no tests" — shared knowledge from testfiles (spec WP1).
+            material = find_test_files(repo.path)
+            if material:
+                n = len(material)
+                return CheckResult(
+                    self.name,
+                    Status.WARN,
+                    f"tests found ({n} file{'s' if n != 1 else ''}) but no runner",
+                    {"cached": False, "test_files": n},
+                )
             return CheckResult(self.name, Status.SKIP, "no tests detected", {"cached": False})
         runner, cmd = plan
         details: dict = {"runner": runner, "cached": False}
@@ -193,6 +225,13 @@ class TestsCheck(Check):
             not_found = _missing_command_summary(output)
             if not_found is not None:
                 return CheckResult(self.name, Status.WARN, not_found, details)
+        # "Nothing ran" is unverifiable regardless of the runner's exit code
+        # (phpunit exits 0 on empty suites, jest exits 1 on "No tests found")
+        # — but only when nothing proves tests ran: counts in the output or
+        # result lines (a go monorepo prints "[no test files]" for untested
+        # packages alongside real results).
+        if _NO_TESTS_RE.search(output) and not counts and not _RESULT_LINE_RE.search(output):
+            return CheckResult(self.name, Status.WARN, "no tests collected", details)
         if proc.returncode == 0:
             return CheckResult(self.name, Status.PASS, _counts(output) or "passed", details)
         if proc.returncode == 5:
@@ -282,6 +321,31 @@ def _make_test_target(path: Path) -> bool:
     except OSError:
         return False
     return any(re.match(r"^[ \t]*test[ \t]*::?", line) for line in text.splitlines())
+
+
+def _scripts_test(manifest: Path) -> str | None:
+    """The declared `scripts.test`, or None (absent, malformed, or npm's
+    `npm init` placeholder — which declares no suite)."""
+    try:
+        data = json.loads(manifest.read_text())
+    except (OSError, ValueError):
+        return None
+    scripts = data.get("scripts") if isinstance(data, dict) else None
+    script = scripts.get("test") if isinstance(scripts, dict) else None
+    if not isinstance(script, str) or not script.strip():
+        return None
+    if "no test specified" in script:
+        return None
+    return script
+
+
+def _phpunit_cmd(root: Path) -> list[str]:
+    """Local phpunit wins over PATH — but only when it is a runnable file:
+    anything else at that path is functionally a missing runner."""
+    vendor = root / "vendor" / "bin" / "phpunit"
+    if vendor.is_file() and os.access(vendor, os.X_OK):
+        return [str(vendor)]
+    return ["phpunit"]
 
 
 def _missing_command_summary(output: str) -> str | None:

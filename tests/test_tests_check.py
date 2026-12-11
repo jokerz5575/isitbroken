@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+
 from isitbroken.cache import Cache
 from isitbroken.checks import TestsCheck
 from isitbroken.checks.base import Repo, Status
@@ -278,3 +280,223 @@ def test_tests_details_carry_failed_and_passed_counts(make_repo):
     result = run_check(repo)
     assert result.details["failed"] == 0
     assert result.details["passed"] == 1
+
+
+def test_no_runner_with_test_material_is_warn_not_skip(make_repo):
+    """Test files with nothing to run them is unverifiable (warn), not
+    "no tests detected" (skip) — the gap this campaign closes."""
+    repo = make_repo("js-tests")
+    (repo / "test").mkdir()
+    (repo / "test" / "visit_status_workflow.js").write_text("// t\n")
+
+    result = run_check(repo)
+    assert result.status is Status.WARN
+    assert result.summary == "tests found (1 file) but no runner"
+    assert result.details["test_files"] == 1
+
+
+def test_no_material_no_runner_stays_skip(make_repo):
+    """The WARN only fires when test material exists — a plain repo keeps
+    the honest "no tests detected" skip."""
+    repo = make_repo("plain")
+    result = run_check(repo)
+    assert result.status is Status.SKIP
+    assert "no tests detected" in result.summary
+    assert result.details.get("test_files") is None
+
+
+def test_npm_declared_script_selects_npm(make_repo):
+    repo = make_repo("npmrepo")
+    (repo / "package.json").write_text('{"scripts": {"test": "jest"}}')
+    assert TestsCheck()._detect(repo) == ("npm", ["npm", "test"])
+
+
+def test_npm_placeholder_is_not_a_suite(make_repo):
+    """`npm init`'s boilerplate declares no suite — a JS repo whose only
+    "test" is the placeholder must not report `fail` (Review Focus 2)."""
+    repo = make_repo("placeholder")
+    (repo / "package.json").write_text(
+        '{"scripts": {"test": "echo \\"Error: no test specified\\" && exit 1"}}'
+    )
+    (repo / "test").mkdir()
+    (repo / "test" / "x.test.js").write_text("it('x', () => {});\n")
+
+    assert TestsCheck()._detect(repo) is None  # falls through
+    result = run_check(repo)
+    assert result.status is Status.WARN
+    assert "but no runner" in result.summary
+
+
+def test_composer_and_phpunit_selection(make_repo):
+    composer = make_repo("composer")
+    (composer / "composer.json").write_text('{"scripts": {"test": "phpunit"}}')
+    assert TestsCheck()._detect(composer) == ("composer", ["composer", "test"])
+
+    phpunit = make_repo("phpunit")
+    (phpunit / "phpunit.xml").write_text("<phpunit/>\n")
+    assert TestsCheck()._detect(phpunit) == ("phpunit", ["phpunit"])
+
+    vendored = make_repo("vendored")
+    (vendored / "phpunit.xml.dist").write_text("<phpunit/>\n")
+    (vendored / "vendor" / "bin").mkdir(parents=True)
+    local = vendored / "vendor" / "bin" / "phpunit"
+    local.write_text("#!/bin/sh\n")
+    local.chmod(0o755)  # a runnable file — see test_phpunit_vendor_needs_an_executable_file
+    assert TestsCheck()._detect(vendored) == (
+        "phpunit",
+        [str(vendored / "vendor" / "bin" / "phpunit")],
+    )
+
+
+def test_composer_without_script_or_config_falls_through(make_repo):
+    """Bare composer.json never runs bare phpunit on nothing (resolution 2)."""
+    repo = make_repo("bare-composer")
+    (repo / "composer.json").write_text('{"name": "x/y"}')
+    (repo / "tests").mkdir()
+    (repo / "tests" / "FooTest.php").write_text("<?php\n")
+
+    assert TestsCheck()._detect(repo) is None
+    result = run_check(repo)
+    assert result.status is Status.WARN
+    assert "but no runner" in result.summary
+
+
+def test_go_mod_selects_go_test(make_repo):
+    repo = make_repo("gorepo")
+    (repo / "go.mod").write_text("module example.com/x\n")
+    assert TestsCheck()._detect(repo) == ("go", ["go", "test", "./..."])
+
+
+def test_malformed_manifest_never_crashes_detection(make_repo):
+    repo = make_repo("broken-json")
+    (repo / "package.json").write_text("{not json")
+    (repo / "test").mkdir()
+    (repo / "test" / "x.test.js").write_text("x\n")
+
+    assert TestsCheck()._detect(repo) is None
+    assert run_check(repo).status is Status.WARN  # WP1 verdict, no exception
+
+
+def test_make_still_beats_ecosystem_runners(make_repo):
+    """Declared intent wins: a Makefile test target beats package.json."""
+    repo = make_repo("mixed")
+    (repo / "Makefile").write_text("test:\n\ttrue\n")
+    (repo / "package.json").write_text('{"scripts": {"test": "jest"}}')
+    assert TestsCheck()._detect(repo)[0] == "make"
+
+
+def _stub_runner(tmp_path, monkeypatch, name: str, script: str) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    stub = bin_dir / name
+    stub.write_text(f"#!/bin/sh\n{script}\n")
+    stub.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
+
+
+def test_phpunit_empty_suite_is_warn_not_pass(make_repo, tmp_path, monkeypatch):
+    """phpunit exits 0 on "No tests executed!" — a suite that verified
+    nothing must never report PASS (Review Focus 3)."""
+    _stub_runner(tmp_path, monkeypatch, "phpunit", 'echo "No tests executed!"; exit 0')
+    repo = make_repo("empty-phpunit")
+    (repo / "phpunit.xml").write_text("<phpunit/>\n")
+
+    result = run_check(repo)
+    assert result.status is Status.WARN
+    assert result.summary == "no tests collected"
+
+
+def test_jest_no_tests_found_exit_1_is_warn_not_fail(make_repo, tmp_path, monkeypatch):
+    """"No tests found" with exit 1 is unverifiable, not broken."""
+    _stub_runner(tmp_path, monkeypatch, "npm", 'echo "No tests found"; exit 1')
+    repo = make_repo("jest-none")
+    (repo / "package.json").write_text('{"scripts": {"test": "jest"}}')
+
+    result = run_check(repo)
+    assert result.status is Status.WARN
+    assert result.summary == "no tests collected"
+
+
+def test_go_no_test_files_is_warn(make_repo, tmp_path, monkeypatch):
+    _stub_runner(tmp_path, monkeypatch, "go", 'echo "?   pkg [no test files]"; exit 0')
+    repo = make_repo("go-none")
+    (repo / "go.mod").write_text("module example.com/x\n")
+
+    result = run_check(repo)
+    assert result.status is Status.WARN
+    assert result.summary == "no tests collected"
+
+
+def test_go_mixed_monorepo_is_not_empty(make_repo, tmp_path, monkeypatch):
+    """[no test files] for one package alongside real results is NOT an
+    empty run — tests ran and passed."""
+    _stub_runner(
+        tmp_path,
+        monkeypatch,
+        "go",
+        'printf "?   a [no test files]\\nok  b  0.01s\\n"; exit 0',
+    )
+    repo = make_repo("go-mixed")
+    (repo / "go.mod").write_text("module example.com/x\n")
+
+    assert run_check(repo).status is Status.PASS
+
+
+def test_real_suite_results_unchanged(make_repo, tmp_path, monkeypatch):
+    """Counts in the output mean tests ran: exit-code verdicts stand."""
+    _stub_runner(tmp_path, monkeypatch, "npm", 'echo "3 passed"; exit 0')
+    ok = make_repo("npm-ok")
+    (ok / "package.json").write_text('{"scripts": {"test": "jest"}}')
+    assert run_check(ok).status is Status.PASS
+
+    _stub_runner(tmp_path, monkeypatch, "npm", 'echo "1 failed"; exit 1')
+    bad = make_repo("npm-bad")
+    (bad / "package.json").write_text('{"scripts": {"test": "jest"}}')
+    result = run_check(bad)
+    assert result.status is Status.FAIL
+    assert "1 failed" in result.summary
+
+
+def test_wrong_shaped_scripts_key_never_crashes(make_repo):
+    """`scripts` as a string/list is valid JSON — it must select nothing,
+    never raise (Check contract) and never report error (gate)."""
+    for i, body in enumerate(('{"scripts": "jest"}', '{"scripts": ["test"]}')):
+        npm = make_repo(f"npm-bad-{i}")
+        (npm / "package.json").write_text(body)
+        assert TestsCheck()._detect(npm) is None
+
+        composer = make_repo(f"composer-bad-{i}")
+        (composer / "composer.json").write_text(body)
+        assert TestsCheck()._detect(composer) is None
+
+
+def test_phpunit_vendor_needs_an_executable_file(make_repo):
+    """A directory or non-executable at vendor/bin/phpunit is functionally
+    a missing runner: fall back to PATH phpunit, never error."""
+    dirmode = make_repo("phpunit-dir")
+    (dirmode / "phpunit.xml").write_text("<phpunit/>\n")
+    (dirmode / "vendor" / "bin" / "phpunit").mkdir(parents=True)
+    assert TestsCheck()._detect(dirmode) == ("phpunit", ["phpunit"])
+
+    noexec = make_repo("phpunit-noexec")
+    (noexec / "phpunit.xml").write_text("<phpunit/>\n")
+    (noexec / "vendor" / "bin").mkdir(parents=True)
+    (noexec / "vendor" / "bin" / "phpunit").write_text("#!/bin/sh\n")
+    assert TestsCheck()._detect(noexec) == ("phpunit", ["phpunit"])
+
+
+def test_mocha_counts_are_evidence_tests_ran(make_repo, tmp_path, monkeypatch):
+    """'5 passing' plus content that merely PRINTS 'No tests found' is a
+    passing suite — mocha counts must keep it out of the empty-suite warn."""
+    _stub_runner(
+        tmp_path,
+        monkeypatch,
+        "npm",
+        'printf "No tests found for config\\n5 passing (10ms)\\n"; exit 0',
+    )
+    repo = make_repo("mocha")
+    (repo / "package.json").write_text('{"scripts": {"test": "mocha"}}')
+
+    result = run_check(repo)
+    assert result.status is Status.PASS
+    assert "5 passing" in result.summary
