@@ -6,6 +6,7 @@ import argparse
 import math
 import os
 import signal
+import sqlite3
 import sys
 import time
 from datetime import datetime, timezone
@@ -211,17 +212,12 @@ def _main(argv: list[str] | None = None) -> int:
     # their own timeouts (FAIL) instead of the runner (ERROR)
     reports = run_all(repos, checks, jobs=args.jobs, timeout=args.timeout + 10)
 
-    # History: one snapshot per full scan, unfiltered — --attention shapes
-    # the display only, and partial (any --no-*) or --no-cache runs skip
-    # recording so history never fakes a "check disappeared" change.
-    if not args.no_cache and not (args.no_tests or args.no_deps or args.no_ci):
-        root_str = str(path.resolve())
-        History().record(root_str, build_payload(reports, root_str))
+    recorded = _maybe_record(args, path, reports)
 
     if args.command == "changes":
-        return _cmd_changes(args, path, reports)
+        return _cmd_changes(args, path, reports, recorded)
     if args.command == "report":
-        return _cmd_report(args, path, reports)
+        return _cmd_report(args, path, reports, recorded)
 
     if getattr(args, "attention", False):
         threshold = Status.NOTE if args.strict else Status.WARN
@@ -242,19 +238,41 @@ def _main(argv: list[str] | None = None) -> int:
     return 0
 
 
-def _cmd_changes(args: argparse.Namespace, path: Path, reports: list[RepoReport]) -> int:
+def _maybe_record(args: argparse.Namespace, path: Path, reports: list[RepoReport]) -> bool:
+    """Record one history snapshot; best-effort — never fail the scan.
+
+    Skipped for --no-cache and partial (any --no-*) runs so history never
+    holds a partial verdict set, and silently skipped when the store
+    itself is broken (locked, full, read-only): telemetry is never worth
+    losing a scan that already succeeded.
+    """
+    if args.no_cache or args.no_tests or args.no_deps or args.no_ci:
+        return False
+    try:
+        root_str = str(path.resolve())
+        History().record(root_str, build_payload(reports, root_str))
+        return True
+    except sqlite3.Error:
+        return False
+
+
+def _cmd_changes(
+    args: argparse.Namespace, path: Path, reports: list[RepoReport], recorded: bool
+) -> int:
     """Diff the fresh scan against the baseline; a report, so always rc 0."""
-    changes, unchanged, since_label = _baseline_diff(args, path, reports)
+    changes, unchanged, since_label = _baseline_diff(args, path, reports, recorded)
     if not changes and not unchanged:
-        print(since_label)  # the honest no-baseline message
+        print(since_label)  # the honest no-baseline (or unavailable) message
         return 0
     render_changes(changes, unchanged=unchanged, since_label=since_label)
     return 0
 
 
-def _cmd_report(args: argparse.Namespace, path: Path, reports: list[RepoReport]) -> int:
+def _cmd_report(
+    args: argparse.Namespace, path: Path, reports: list[RepoReport], recorded: bool
+) -> int:
     """The weekly markdown digest; a report, so always rc 0."""
-    changes, unchanged, since_label = _baseline_diff(args, path, reports)
+    changes, unchanged, since_label = _baseline_diff(args, path, reports, recorded)
     root_str = str(path.resolve())
     payload = build_payload(reports, root_str)
     print(
@@ -272,19 +290,29 @@ def _cmd_report(args: argparse.Namespace, path: Path, reports: list[RepoReport])
 
 
 def _baseline_diff(
-    args: argparse.Namespace, path: Path, reports: list[RepoReport]
+    args: argparse.Namespace, path: Path, reports: list[RepoReport], recorded: bool
 ) -> tuple[list, int, str]:
     """(changes, unchanged, since_label) of the fresh scan against history.
 
-    With no history the label carries the honest message and nothing is
-    claimed as changed or unchanged.
+    "No baseline" means no snapshot other than the one this invocation may
+    have recorded — and the message says honestly whether this scan was
+    recorded. A broken store degrades to an honest label, never a crash.
     """
-    hist = History()
     root_str = str(path.resolve())
-    if len(hist.snapshots()) <= 1:  # only the scan we just recorded
-        return [], 0, "no baseline yet — this scan is recorded; ask again after your next scan"
-    cutoff = time.time() - args.days * 86400
-    changes = hist.changes(path, cutoff, build_payload(reports, root_str))
+    try:
+        hist = History()
+        if len(hist.snapshots()) <= (1 if recorded else 0):
+            label = (
+                "no baseline yet — this scan is recorded; ask again after your next scan"
+                if recorded
+                else "no baseline yet — this run skipped recording (--no-cache or --no-*); "
+                "run a full cached scan to start history"
+            )
+            return [], 0, label
+        cutoff = time.time() - args.days * 86400
+        changes = hist.changes(path, cutoff, build_payload(reports, root_str))
+    except sqlite3.Error as exc:
+        return [], 0, f"history unavailable: {exc}"
     moved = {c.path for c in changes}
     unchanged = sum(1 for r in reports if str(r.repo.path) not in moved)
     return changes, unchanged, f"last {args.days} days"

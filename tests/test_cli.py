@@ -438,3 +438,47 @@ def test_report_exits_zero(tmp_path, make_repo, monkeypatch, capsys):
     broken = make_repo("broken")
     (broken / "test_b.py").write_text("def test_b():\n    assert False\n")
     assert main(["report", str(tmp_path)]) == 0
+
+
+def test_no_baseline_message_honest_about_recording(tmp_path, make_repo, monkeypatch, capsys):
+    """--no-* runs skip recording: the message must not claim this scan was
+    recorded — and existing history must still be diffed, not hidden."""
+    monkeypatch.setenv("ISITBROKEN_CACHE", str(tmp_path / "cache.sqlite3"))
+    repo = make_repo("solo")
+    (repo / "test_s.py").write_text("def test_s():\n    assert True\n")
+
+    assert main(["changes", "--no-tests", str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert "no baseline yet" in out
+    assert "skipped recording" in out
+
+    main([str(tmp_path)])  # a full scan records
+    capsys.readouterr()
+    assert main(["changes", "--no-tests", str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert "no baseline yet" not in out  # history exists — diff against it
+    assert "unchanged" in out
+
+
+def test_history_write_failure_does_not_kill_the_scan(tmp_path, make_repo, monkeypatch, capsys):
+    """History is best-effort telemetry: a locked/full cache DB must not
+    lose a scan that already succeeded."""
+    import sqlite3
+
+    from isitbroken import history as history_mod
+
+    monkeypatch.setenv("ISITBROKEN_CACHE", str(tmp_path / "cache.sqlite3"))
+    repo = make_repo("solo")
+    (repo / "README.md").write_text("# s\n")
+    (repo / "LICENSE").write_text("Apache-2.0\n")
+    (repo / "tests").mkdir()
+    (repo / "tests" / "test_s.py").write_text("def test_s():\n    assert True\n")
+
+    def boom(self, *args, **kwargs):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(history_mod.History, "record", boom)
+    rc = main([str(tmp_path)])
+    out = capsys.readouterr().out
+    assert rc == 0  # the clean fixture scans clean — no tracebacks, report rendered
+    assert "isitbroken" in out
