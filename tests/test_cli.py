@@ -421,3 +421,20 @@ def test_changes_records_its_scan_and_exits_zero(tmp_path, make_repo, monkeypatc
     rc = main(["changes", str(tmp_path)])
     assert rc == 0
     assert len(History(tmp_path / "cache.sqlite3").snapshots()) == 1
+
+
+def test_report_empty_history_is_honest(tmp_path, make_repo, monkeypatch, capsys):
+    monkeypatch.setenv("ISITBROKEN_CACHE", str(tmp_path / "cache.sqlite3"))
+    make_repo("solo")
+    rc = main(["report", str(tmp_path)])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "no baseline yet" in out
+
+
+def test_report_exits_zero(tmp_path, make_repo, monkeypatch, capsys):
+    """`report` is a report: a failing repo never fails the report."""
+    monkeypatch.setenv("ISITBROKEN_CACHE", str(tmp_path / "cache.sqlite3"))
+    broken = make_repo("broken")
+    (broken / "test_b.py").write_text("def test_b():\n    assert False\n")
+    assert main(["report", str(tmp_path)]) == 0

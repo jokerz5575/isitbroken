@@ -8,6 +8,7 @@ import os
 import signal
 import sys
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 from . import __version__
@@ -18,9 +19,10 @@ from .checks.ci import CI_TIMEOUT
 from .discover import discover
 from .history import History
 from .render import build_payload, render_changes, render_json, render_table, render_why
+from .report import render_report
 from .runner import run_all
 
-_COMMANDS = frozenset({"doctor", "check", "why", "changes"})
+_COMMANDS = frozenset({"doctor", "check", "why", "changes", "report"})
 _NO_INJECT = frozenset({"-h", "--help", "--version"})
 
 
@@ -49,6 +51,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_scan_args(changes, default_path=".", output_flags=False, strict=False)
     changes.add_argument(
+        "--days", type=int, default=7, metavar="N", help="compare against N days ago (default: 7)"
+    )
+
+    report = sub.add_parser("report", help="the weekly markdown digest (needs scan history)")
+    _add_scan_args(report, default_path=".", output_flags=False, strict=False)
+    report.add_argument(
         "--days", type=int, default=7, metavar="N", help="compare against N days ago (default: 7)"
     )
 
@@ -212,6 +220,8 @@ def _main(argv: list[str] | None = None) -> int:
 
     if args.command == "changes":
         return _cmd_changes(args, path, reports)
+    if args.command == "report":
+        return _cmd_report(args, path, reports)
 
     if getattr(args, "attention", False):
         threshold = Status.NOTE if args.strict else Status.WARN
@@ -234,16 +244,50 @@ def _main(argv: list[str] | None = None) -> int:
 
 def _cmd_changes(args: argparse.Namespace, path: Path, reports: list[RepoReport]) -> int:
     """Diff the fresh scan against the baseline; a report, so always rc 0."""
-    hist = History()
-    if len(hist.snapshots()) <= 1:  # only the scan we just recorded
-        print("no baseline yet — this scan is recorded; ask again after your next scan")
+    changes, unchanged, since_label = _baseline_diff(args, path, reports)
+    if not changes and not unchanged:
+        print(since_label)  # the honest no-baseline message
         return 0
+    render_changes(changes, unchanged=unchanged, since_label=since_label)
+    return 0
+
+
+def _cmd_report(args: argparse.Namespace, path: Path, reports: list[RepoReport]) -> int:
+    """The weekly markdown digest; a report, so always rc 0."""
+    changes, unchanged, since_label = _baseline_diff(args, path, reports)
+    root_str = str(path.resolve())
+    payload = build_payload(reports, root_str)
+    print(
+        render_report(
+            summary=payload["summary"],
+            changes=changes,
+            unchanged=unchanged,
+            attention=[r for r in reports if r.status.rank >= Status.WARN.rank],
+            since_label=since_label,
+            root=root_str,
+            generated=datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+        )
+    )
+    return 0
+
+
+def _baseline_diff(
+    args: argparse.Namespace, path: Path, reports: list[RepoReport]
+) -> tuple[list, int, str]:
+    """(changes, unchanged, since_label) of the fresh scan against history.
+
+    With no history the label carries the honest message and nothing is
+    claimed as changed or unchanged.
+    """
+    hist = History()
+    root_str = str(path.resolve())
+    if len(hist.snapshots()) <= 1:  # only the scan we just recorded
+        return [], 0, "no baseline yet — this scan is recorded; ask again after your next scan"
     cutoff = time.time() - args.days * 86400
-    changes = hist.changes(path, cutoff, build_payload(reports, str(path.resolve())))
+    changes = hist.changes(path, cutoff, build_payload(reports, root_str))
     moved = {c.path for c in changes}
     unchanged = sum(1 for r in reports if str(r.repo.path) not in moved)
-    render_changes(changes, unchanged=unchanged, since_label=f"last {args.days} days")
-    return 0
+    return changes, unchanged, f"last {args.days} days"
 
 
 def _validate(args: argparse.Namespace) -> str | None:
