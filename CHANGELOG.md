@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.1 — 2026-12-11
 
 - **The tests check sees what `gaps` already sees.** They used to disagree
   on screen ("has tests" vs "no tests detected"); now one shared rule
