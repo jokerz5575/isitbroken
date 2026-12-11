@@ -301,3 +301,81 @@ def test_no_material_no_runner_stays_skip(make_repo):
     assert result.status is Status.SKIP
     assert "no tests detected" in result.summary
     assert result.details.get("test_files") is None
+
+
+def test_npm_declared_script_selects_npm(make_repo):
+    repo = make_repo("npmrepo")
+    (repo / "package.json").write_text('{"scripts": {"test": "jest"}}')
+    assert TestsCheck()._detect(repo) == ("npm", ["npm", "test"])
+
+
+def test_npm_placeholder_is_not_a_suite(make_repo):
+    """`npm init`'s boilerplate declares no suite — a JS repo whose only
+    "test" is the placeholder must not report `fail` (Review Focus 2)."""
+    repo = make_repo("placeholder")
+    (repo / "package.json").write_text(
+        '{"scripts": {"test": "echo \\"Error: no test specified\\" && exit 1"}}'
+    )
+    (repo / "test").mkdir()
+    (repo / "test" / "x.test.js").write_text("it('x', () => {});\n")
+
+    assert TestsCheck()._detect(repo) is None  # falls through
+    result = run_check(repo)
+    assert result.status is Status.WARN
+    assert "but no runner" in result.summary
+
+
+def test_composer_and_phpunit_selection(make_repo):
+    composer = make_repo("composer")
+    (composer / "composer.json").write_text('{"scripts": {"test": "phpunit"}}')
+    assert TestsCheck()._detect(composer) == ("composer", ["composer", "test"])
+
+    phpunit = make_repo("phpunit")
+    (phpunit / "phpunit.xml").write_text("<phpunit/>\n")
+    assert TestsCheck()._detect(phpunit) == ("phpunit", ["phpunit"])
+
+    vendored = make_repo("vendored")
+    (vendored / "phpunit.xml.dist").write_text("<phpunit/>\n")
+    (vendored / "vendor" / "bin").mkdir(parents=True)
+    (vendored / "vendor" / "bin" / "phpunit").write_text("#!/bin/sh\n")
+    assert TestsCheck()._detect(vendored) == (
+        "phpunit",
+        [str(vendored / "vendor" / "bin" / "phpunit")],
+    )
+
+
+def test_composer_without_script_or_config_falls_through(make_repo):
+    """Bare composer.json never runs bare phpunit on nothing (resolution 2)."""
+    repo = make_repo("bare-composer")
+    (repo / "composer.json").write_text('{"name": "x/y"}')
+    (repo / "tests").mkdir()
+    (repo / "tests" / "FooTest.php").write_text("<?php\n")
+
+    assert TestsCheck()._detect(repo) is None
+    result = run_check(repo)
+    assert result.status is Status.WARN
+    assert "but no runner" in result.summary
+
+
+def test_go_mod_selects_go_test(make_repo):
+    repo = make_repo("gorepo")
+    (repo / "go.mod").write_text("module example.com/x\n")
+    assert TestsCheck()._detect(repo) == ("go", ["go", "test", "./..."])
+
+
+def test_malformed_manifest_never_crashes_detection(make_repo):
+    repo = make_repo("broken-json")
+    (repo / "package.json").write_text("{not json")
+    (repo / "test").mkdir()
+    (repo / "test" / "x.test.js").write_text("x\n")
+
+    assert TestsCheck()._detect(repo) is None
+    assert run_check(repo).status is Status.WARN  # WP1 verdict, no exception
+
+
+def test_make_still_beats_ecosystem_runners(make_repo):
+    """Declared intent wins: a Makefile test target beats package.json."""
+    repo = make_repo("mixed")
+    (repo / "Makefile").write_text("test:\n\ttrue\n")
+    (repo / "package.json").write_text('{"scripts": {"test": "jest"}}')
+    assert TestsCheck()._detect(repo)[0] == "make"

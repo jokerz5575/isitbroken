@@ -8,6 +8,7 @@ invalidates it, so a stale pass can never mask a real failure.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import subprocess
@@ -114,6 +115,16 @@ class TestsCheck(Check):
         )
         if makefile is not None and _make_test_target(makefile):
             return "make", ["make", "test"]
+        # Ecosystem runners: only declared scripts / standard runner files
+        # (design anti-goal — never "try X on everything").
+        if _scripts_test(root / "package.json") is not None:
+            return "npm", ["npm", "test"]
+        if _scripts_test(root / "composer.json") is not None:
+            return "composer", ["composer", "test"]
+        if (root / "phpunit.xml").exists() or (root / "phpunit.xml.dist").exists():
+            return "phpunit", _phpunit_cmd(root)
+        if (root / "go.mod").exists():
+            return "go", ["go", "test", "./..."]
         if _pytest_detectable(root):
             return "pytest", [
                 *_pytest_python(root),
@@ -295,6 +306,27 @@ def _make_test_target(path: Path) -> bool:
     except OSError:
         return False
     return any(re.match(r"^[ \t]*test[ \t]*::?", line) for line in text.splitlines())
+
+
+def _scripts_test(manifest: Path) -> str | None:
+    """The declared `scripts.test`, or None (absent, malformed, or npm's
+    `npm init` placeholder — which declares no suite)."""
+    try:
+        data = json.loads(manifest.read_text())
+    except (OSError, ValueError):
+        return None
+    script = (data.get("scripts") or {}).get("test") if isinstance(data, dict) else None
+    if not isinstance(script, str) or not script.strip():
+        return None
+    if "no test specified" in script:
+        return None
+    return script
+
+
+def _phpunit_cmd(root: Path) -> list[str]:
+    """Local phpunit wins over whatever is on PATH."""
+    vendor = root / "vendor" / "bin" / "phpunit"
+    return [str(vendor) if vendor.exists() else "phpunit"]
 
 
 def _missing_command_summary(output: str) -> str | None:
