@@ -17,6 +17,7 @@ from itertools import islice
 from pathlib import Path
 
 from ..cache import Cache
+from ..testfiles import find_test_files
 from .base import Check, CheckResult, MAX_SUMMARY_LEN, Repo, Status
 
 # Bump when run commands or result semantics change (invalidates all cache).
@@ -25,7 +26,8 @@ from .base import Check, CheckResult, MAX_SUMMARY_LEN, Repo, Status
 # v3: timeout budget is part of the key
 # v4: recipe command-not-found (make/sh, Error 127) is WARN, not FAIL
 # v5: details carry failed/passed counts (why evidence, changes counters)
-CACHE_VERSION = "tests-v5"
+# v6: test material with no runnable suite is WARN (WP1); runner chain grew
+CACHE_VERSION = "tests-v6"
 
 # Manifests whose mtime participates in the cache key.
 DEPS_FILES = (
@@ -128,6 +130,17 @@ class TestsCheck(Check):
         started = time.monotonic()
         plan = self._detect(repo.path)
         if plan is None:
+            # Test material with nothing to run it is "can't verify", not
+            # "no tests" — shared knowledge from testfiles (spec WP1).
+            material = find_test_files(repo.path)
+            if material:
+                n = len(material)
+                return CheckResult(
+                    self.name,
+                    Status.WARN,
+                    f"tests found ({n} file{'s' if n != 1 else ''}) but no runner",
+                    {"cached": False, "test_files": n},
+                )
             return CheckResult(self.name, Status.SKIP, "no tests detected", {"cached": False})
         runner, cmd = plan
         details: dict = {"runner": runner, "cached": False}

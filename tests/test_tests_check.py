@@ -278,3 +278,26 @@ def test_tests_details_carry_failed_and_passed_counts(make_repo):
     result = run_check(repo)
     assert result.details["failed"] == 0
     assert result.details["passed"] == 1
+
+
+def test_no_runner_with_test_material_is_warn_not_skip(make_repo):
+    """Test files with nothing to run them is unverifiable (warn), not
+    "no tests detected" (skip) — the gap this campaign closes."""
+    repo = make_repo("js-tests")
+    (repo / "test").mkdir()
+    (repo / "test" / "visit_status_workflow.js").write_text("// t\n")
+
+    result = run_check(repo)
+    assert result.status is Status.WARN
+    assert result.summary == "tests found (1 file) but no runner"
+    assert result.details["test_files"] == 1
+
+
+def test_no_material_no_runner_stays_skip(make_repo):
+    """The WARN only fires when test material exists — a plain repo keeps
+    the honest "no tests detected" skip."""
+    repo = make_repo("plain")
+    result = run_check(repo)
+    assert result.status is Status.SKIP
+    assert "no tests detected" in result.summary
+    assert result.details.get("test_files") is None
