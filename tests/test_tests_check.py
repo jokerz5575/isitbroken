@@ -263,3 +263,18 @@ def test_error_is_never_cached(make_repo, tmp_path, monkeypatch):
     second = run_check(repo, cache=cache)  # healthy invocation
     assert second.details["cached"] is False  # ERROR must not have been stored
     assert second.status is Status.PASS
+
+
+def test_tests_details_carry_failed_and_passed_counts(make_repo):
+    """Structured counts ride in details (evidence for `why`, counters for
+    `changes`) alongside the human summary."""
+    repo = make_repo("counts")
+    (repo / "test_c.py").write_text("def test_c():\n    assert False\n")
+    result = run_check(repo)
+    assert result.details["failed"] == 1
+    assert result.details["passed"] == 0
+
+    (repo / "test_c.py").write_text("def test_c():\n    assert True\n")
+    result = run_check(repo)
+    assert result.details["failed"] == 0
+    assert result.details["passed"] == 1

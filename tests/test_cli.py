@@ -330,3 +330,155 @@ def test_real_sigint_mid_scan_exits_130_promptly(tmp_path, make_repo):
     assert proc.returncode == 130
     assert "interrupted" in err
     assert "Traceback" not in err
+
+
+def test_scan_records_unfiltered_payload_even_with_attention(
+    tmp_path, make_repo, monkeypatch
+):
+    """--attention shapes the display only — the snapshot keeps every repo.
+
+    A filtered snapshot would make later `changes` report every healthy
+    repo as disappeared (spec resolution 1).
+    """
+    from isitbroken.history import History
+
+    monkeypatch.setenv("ISITBROKEN_CACHE", str(tmp_path / "cache.sqlite3"))
+    healthy = make_repo("healthy")
+    (healthy / "README.md").write_text("# h\n")
+    (healthy / "LICENSE").write_text("Apache-2.0\n")
+    (healthy / "tests").mkdir()
+    (healthy / "tests" / "test_h.py").write_text("def test_h():\n    assert True\n")
+    broken = make_repo("broken")
+    (broken / "test_b.py").write_text("def test_b():\n    assert False\n")
+
+    rc = main(["--attention", str(tmp_path)])
+    assert rc == 1  # only the broken repo is shown, and it fails
+
+    snaps = History(tmp_path / "cache.sqlite3").snapshots()
+    assert len(snaps) == 1
+    assert {e["name"] for e in snaps[0].repos.values()} == {"healthy", "broken"}
+
+
+def test_no_cache_and_partial_check_runs_do_not_record(tmp_path, make_repo, monkeypatch):
+    """--no-cache and any --no-* run skip recording (partial verdict sets
+    would fake 'check disappeared' changes later)."""
+    from isitbroken.history import History
+
+    monkeypatch.setenv("ISITBROKEN_CACHE", str(tmp_path / "cache.sqlite3"))
+    repo = make_repo("solo")
+    (repo / "test_s.py").write_text("def test_s():\n    assert True\n")
+
+    main(["--no-cache", str(tmp_path)])
+    main(["--no-tests", str(tmp_path)])
+    assert History(tmp_path / "cache.sqlite3").snapshots() == []
+
+    main([str(tmp_path)])
+    assert len(History(tmp_path / "cache.sqlite3").snapshots()) == 1
+
+
+def test_why_single_repo_only_usage_error_lists_candidates(tmp_path, make_repo, capsys):
+    """`why` is a drill-down: a folder of evidence blocks would be a wall
+    of text — name the candidates and point at `check`."""
+    make_repo("one")
+    make_repo("two")
+    rc = main(["why", str(tmp_path)])
+    assert rc == 2
+    err = capsys.readouterr().err
+    assert "one" in err and "two" in err
+    assert "check" in err
+
+
+def test_why_exit_contract_matches_check(tmp_path, make_repo, capsys):
+    broken = make_repo("broken")
+    (broken / "test_b.py").write_text("def test_b():\n    assert False\n")
+    assert main(["why", str(tmp_path / "broken")]) == 1
+
+    noted = make_repo("noted")
+    (noted / "file.txt").write_text("x\n")  # dirty → git note
+    assert main(["why", str(tmp_path / "noted")]) == 0
+    assert main(["why", "--strict", str(tmp_path / "noted")]) == 1
+
+
+def test_changes_without_baseline_says_so_honestly(tmp_path, make_repo, monkeypatch, capsys):
+    from isitbroken.history import History
+
+    monkeypatch.setenv("ISITBROKEN_CACHE", str(tmp_path / "cache.sqlite3"))
+    make_repo("solo")
+    rc = main(["changes", str(tmp_path)])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "no baseline yet" in out
+    assert len(History(tmp_path / "cache.sqlite3").snapshots()) == 1  # recorded
+
+
+def test_changes_records_its_scan_and_exits_zero(tmp_path, make_repo, monkeypatch, capsys):
+    """`changes` is a report: even a failing fleet exits 0 (gates use doctor)."""
+    from isitbroken.history import History
+
+    monkeypatch.setenv("ISITBROKEN_CACHE", str(tmp_path / "cache.sqlite3"))
+    broken = make_repo("broken")
+    (broken / "test_b.py").write_text("def test_b():\n    assert False\n")
+    rc = main(["changes", str(tmp_path)])
+    assert rc == 0
+    assert len(History(tmp_path / "cache.sqlite3").snapshots()) == 1
+
+
+def test_report_empty_history_is_honest(tmp_path, make_repo, monkeypatch, capsys):
+    monkeypatch.setenv("ISITBROKEN_CACHE", str(tmp_path / "cache.sqlite3"))
+    make_repo("solo")
+    rc = main(["report", str(tmp_path)])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "no baseline yet" in out
+
+
+def test_report_exits_zero(tmp_path, make_repo, monkeypatch, capsys):
+    """`report` is a report: a failing repo never fails the report."""
+    monkeypatch.setenv("ISITBROKEN_CACHE", str(tmp_path / "cache.sqlite3"))
+    broken = make_repo("broken")
+    (broken / "test_b.py").write_text("def test_b():\n    assert False\n")
+    assert main(["report", str(tmp_path)]) == 0
+
+
+def test_no_baseline_message_honest_about_recording(tmp_path, make_repo, monkeypatch, capsys):
+    """--no-* runs skip recording: the message must not claim this scan was
+    recorded — and existing history must still be diffed, not hidden."""
+    monkeypatch.setenv("ISITBROKEN_CACHE", str(tmp_path / "cache.sqlite3"))
+    repo = make_repo("solo")
+    (repo / "test_s.py").write_text("def test_s():\n    assert True\n")
+
+    assert main(["changes", "--no-tests", str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert "no baseline yet" in out
+    assert "skipped recording" in out
+
+    main([str(tmp_path)])  # a full scan records
+    capsys.readouterr()
+    assert main(["changes", "--no-tests", str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert "no baseline yet" not in out  # history exists — diff against it
+    assert "unchanged" in out
+
+
+def test_history_write_failure_does_not_kill_the_scan(tmp_path, make_repo, monkeypatch, capsys):
+    """History is best-effort telemetry: a locked/full cache DB must not
+    lose a scan that already succeeded."""
+    import sqlite3
+
+    from isitbroken import history as history_mod
+
+    monkeypatch.setenv("ISITBROKEN_CACHE", str(tmp_path / "cache.sqlite3"))
+    repo = make_repo("solo")
+    (repo / "README.md").write_text("# s\n")
+    (repo / "LICENSE").write_text("Apache-2.0\n")
+    (repo / "tests").mkdir()
+    (repo / "tests" / "test_s.py").write_text("def test_s():\n    assert True\n")
+
+    def boom(self, *args, **kwargs):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(history_mod.History, "record", boom)
+    rc = main([str(tmp_path)])
+    out = capsys.readouterr().out
+    assert rc == 0  # the clean fixture scans clean — no tracebacks, report rendered
+    assert "isitbroken" in out

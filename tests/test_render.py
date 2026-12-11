@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from isitbroken.checks.base import CheckResult, Repo, RepoReport, Status
-from isitbroken.render import _age_cell, render_table
+from isitbroken.render import _age_cell, render_table, render_why
 
 
 def _report(name: str, *results: CheckResult) -> RepoReport:
@@ -161,3 +161,104 @@ def test_stale_age_cell_keeps_dim_cyan_markup():
     fresh = CheckResult("git", Status.PASS, "clean", {"age_days": 0.1, "stale": False})
     assert _age_cell(stale) == "[dim cyan]220d[/]"
     assert _age_cell(fresh) == "<1d"  # fresh age stays unstyled
+
+
+def test_why_shows_failing_test_names_from_output_tail(capsys):
+    """`why` surfaces the evidence: failing test names from the cached
+    output, capped at 5 with an honest count of the rest."""
+    tail = "\n=== short test summary info ===\n" + "".join(
+        f"FAILED tests/test_{i}.py::test_{i} - boom {i}\n" for i in range(7)
+    )
+    report = _report(
+        "broken",
+        CheckResult(
+            "tests",
+            Status.FAIL,
+            "7 failed, 3 passed",
+            {"output_tail": tail, "failed": 7, "passed": 3, "duration_s": 1.2},
+        ),
+    )
+    render_why(report, width=100)
+    out = capsys.readouterr().out
+    assert "tests/test_0.py::test_0" in out
+    assert "…and 2 more" in out
+    assert "7 failed, 3 passed" in out
+    assert "1.2s" in out
+
+
+def test_why_falls_back_to_output_tail_lines(capsys):
+    """No parseable test names → the tail's last lines shown verbatim."""
+    tail = "starting\nweird output\nfinally: something exploded\n"
+    report = _report(
+        "weird",
+        CheckResult("tests", Status.FAIL, "failed (exit 2)", {"output_tail": tail}),
+    )
+    render_why(report, width=100)
+    out = capsys.readouterr().out
+    assert "finally: something exploded" in out
+    assert "weird output" in out
+
+
+def test_why_shows_evidence_for_deps_ci_git_gaps(capsys):
+    report = _report(
+        "mixed",
+        CheckResult(
+            "deps",
+            Status.FAIL,
+            "2 vulnerabilities",
+            {
+                "vulnerabilities": ["rich: CVE-2026-1", "httpx: CVE-2026-2"],
+                "outdated": 1,
+                "outdated_names": ["rich"],
+            },
+        ),
+        CheckResult(
+            "ci",
+            Status.FAIL,
+            "failed 2d ago",
+            {
+                "workflow": "ci",
+                "sha": "5063b7a",
+                "url": "https://github.com/x/y/actions/runs/1",
+            },
+        ),
+        CheckResult(
+            "git",
+            Status.NOTE,
+            "●2 ↑1",
+            {"dirty": 7, "ahead": 2, "behind": 0, "age_days": 3.5},
+        ),
+        CheckResult(
+            "gaps", Status.NOTE, "missing: license, tests", {"missing": ["license", "tests"]}
+        ),
+    )
+    render_why(report, width=120)
+    out = capsys.readouterr().out
+    assert "rich: CVE-2026-1" in out
+    assert "outdated: rich" in out
+    assert "https://github.com/x/y/actions/runs/1" in out
+    assert "dirty: 7" in out
+    assert "license, tests" in out
+
+
+def test_render_changes_formats_transitions(capsys):
+    from isitbroken.history import Change
+    from isitbroken.render import render_changes
+
+    changes = [
+        Change(
+            repo="vigil",
+            path="/c/vigil",
+            kind="changed",
+            before="fail",
+            after="pass",
+            lines=("tests: fail → pass",),
+        )
+    ]
+    render_changes(changes, unchanged=20, since_label="last 7 days")
+    out = capsys.readouterr().out
+    assert "✗→✓" in out
+    assert "vigil" in out
+    assert "tests: fail → pass" in out
+    assert "20 unchanged" in out
+    assert "last 7 days" in out

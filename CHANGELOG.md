@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.4.0 — 2026-12-11
+
+Three new commands that finish the loop the scan starts:
+
+- **`isitbroken why <repo>`** — the evidence behind one repo's verdict:
+  failing test names, vulnerability labels, outdated packages, the CI run
+  link, the git situation — without leaving the tool.
+- **`isitbroken changes`** — what moved since a baseline (default: 7 days):
+  status flips like `✗→✓ vigil  tests: fail → pass` and counter moves like
+  `tests: 2 failed → 12 failed`, read from scan history — every scan now
+  records a snapshot.
+- **`isitbroken report`** — the weekly markdown digest: counts, what
+  changed, what needs attention — for pasting into notes or an issue.
+
 ## 0.3.2 — 2026-12-11
 
 - **A failing `git status` no longer crashes the git check.** When git's

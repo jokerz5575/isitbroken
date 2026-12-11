@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 from datetime import datetime, timezone
 
 from rich import box
@@ -13,6 +14,7 @@ from rich.table import Table
 
 from . import __version__
 from .checks.base import CheckResult, RepoReport, Status
+from .history import Change
 
 GLYPH = {
     Status.PASS: "\u2713",
@@ -215,9 +217,10 @@ def _summary_line(reports: list[RepoReport]) -> str:
     return " \u00b7 ".join(parts)
 
 
-def render_json(reports: list[RepoReport], *, root: str) -> str:
+def build_payload(reports: list[RepoReport], root: str) -> dict:
+    """The scan document both `render_json` and history snapshots store."""
     counts = _counts_by_status(reports)
-    payload = {
+    return {
         "tool": "isitbroken",
         "version": __version__,
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -242,4 +245,107 @@ def render_json(reports: list[RepoReport], *, root: str) -> str:
             for report in reports
         ],
     }
-    return json.dumps(payload, indent=2, default=str)
+
+
+def render_json(reports: list[RepoReport], *, root: str) -> str:
+    return json.dumps(build_payload(reports, root), indent=2, default=str)
+
+
+# -- changes: what moved -----------------------------------------------------
+
+def _status_glyph(value: str | None) -> str:
+    try:
+        return GLYPH[Status(value)]
+    except (ValueError, TypeError):
+        return " "
+
+
+def render_changes(changes: list[Change], unchanged: int, since_label: str) -> None:
+    """One line per moved repo: `✗→✓ vigil  tests: fail → pass`."""
+    console = Console()
+    console.print(f"[bold]Changed[/] ({escape(since_label)})")
+    for c in changes:
+        parts = ([c.kind] if c.kind != "changed" else []) + list(c.lines)
+        note = " · ".join(parts) or "(changed)"
+        console.print(
+            f"  {_status_glyph(c.before)}→{_status_glyph(c.after)} "
+            f"{escape(c.repo)}  [dim]{escape(note)}[/]"
+        )
+    console.print(f"[dim]{unchanged} unchanged[/]")
+
+
+# -- why: the evidence view --------------------------------------------------
+
+_FAILED_TEST_RE = re.compile(r"^(?:FAILED|ERROR) (\S+)", re.M)
+
+
+def _failed_tests(output_tail: str, limit: int = 5) -> tuple[list[str], int]:
+    """(capped failing test names, total found) from pytest summary lines."""
+    names = _FAILED_TEST_RE.findall(output_tail)
+    return names[:limit], len(names)
+
+
+def _why_evidence(result: CheckResult) -> list[str]:
+    """Extra facts behind one check's verdict (spec WP1 evidence rules).
+
+    Evidence only — whatever is already collected. A check with nothing to
+    add contributes nothing; the tail fallback shows raw output only when
+    the verdict says something went wrong and no test name parses.
+    """
+    d = result.details
+    if result.name == "tests":
+        tail = str(d.get("output_tail") or "")
+        names, total = _failed_tests(tail)
+        if names:
+            lines = list(names)
+            if total > len(names):
+                lines.append(f"…and {total - len(names)} more")
+            return lines
+        if tail and result.status in (Status.WARN, Status.FAIL, Status.ERROR):
+            return tail.splitlines()[-5:]
+        return []
+    if result.name == "deps":
+        lines = [str(v) for v in d.get("vulnerabilities") or []]
+        if d.get("outdated_names"):
+            lines.append("outdated: " + ", ".join(d["outdated_names"]))
+        return lines
+    if result.name == "ci":
+        parts = [str(p) for p in (d.get("sha"), d.get("workflow"), d.get("url")) if p]
+        return [" · ".join(parts)] if parts else []
+    if result.name == "git":
+        parts = [f"{k}: {d[k]}" for k in ("dirty", "ahead", "behind") if d.get(k) is not None]
+        if d.get("age_days") is not None:
+            parts.append(f"age: {d['age_days']:g}d")
+        return [" · ".join(parts)] if parts else []
+    return []
+
+
+def render_why(report: RepoReport, *, width: int | None = None) -> None:
+    """One repo, full evidence per check — the drill-down behind a verdict."""
+    console = Console(width=width) if width else Console()
+    status = report.status
+    head = (
+        f"[bold]{escape(report.repo.name)}[/]  "
+        f"[{STYLE[status]}]{GLYPH[status]} {LABEL[status]}[/]"
+    )
+    bits = [
+        b
+        for b in (
+            report.branch,
+            _age(report.get("git").details.get("age_days") if report.get("git") else None),
+        )
+        if b != "—"
+    ]
+    if bits:
+        head += "  " + " · ".join(bits)
+    console.print(head)
+    for result in report.results:
+        line = (
+            f"  {result.name:<7} [{STYLE[result.status]}]{GLYPH[result.status]}[/]  "
+            f"{escape(result.summary or GLYPH[result.status])}"
+        )
+        if result.name == "tests" and result.details.get("duration_s") is not None:
+            line += f" [dim]({result.details['duration_s']:g}s)[/]"
+        console.print(line)
+        for fact in _why_evidence(result):
+            console.print(f"        [dim]{escape(fact)}[/]")
