@@ -14,9 +14,11 @@
   declares (a script, a phpunit.xml, a go.mod), never "try X on
   everything". npm's `npm init` placeholder declares no suite and falls
   through to the warning above.
-- **An empty suite is never a pass.** A run whose output says nothing ran
-  (`No tests executed`, `No tests found`, `no test files`) reports
-  `warn · no tests collected` whatever exit code the runner picked.
+- **A run that says "nothing ran" is never a pass.** A run whose output
+  says so (`No tests executed`, `No tests found`, `no test files`) reports
+  `warn · no tests collected` whatever exit code the runner picked — and
+  a runner whose empty-run phrasing isn't in that list still passes
+  (extending the list is follow-up work).
 
 ## 0.4.0 — 2026-12-11
 

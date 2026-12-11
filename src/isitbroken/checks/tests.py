@@ -50,7 +50,9 @@ ARTIFACT_DIRS = frozenset(
 ARTIFACT_SUFFIXES = (".pyc", ".pyo")
 
 TEST_TIMEOUT = 120.0
-_COUNT_RE = re.compile(r"(\d+)\s+(passed|failed|errors?|skipped|xfailed|xpassed)")
+# passing/failing included for mocha-style runners: their counts are the
+# evidence that keeps a real run out of the empty-suite warn
+_COUNT_RE = re.compile(r"(\d+)\s+(passed|failed|errors?|skipped|xfailed|xpassed|passing|failing)")
 _MISSING_MODULE_RE = re.compile(r"No module named ['\"]([^'\"]+)['\"]")
 _PYTEST_MISSING = "No module named pytest"
 # "Nothing ran" markers across runners (phpunit exits 0 on them, jest
@@ -328,7 +330,8 @@ def _scripts_test(manifest: Path) -> str | None:
         data = json.loads(manifest.read_text())
     except (OSError, ValueError):
         return None
-    script = (data.get("scripts") or {}).get("test") if isinstance(data, dict) else None
+    scripts = data.get("scripts") if isinstance(data, dict) else None
+    script = scripts.get("test") if isinstance(scripts, dict) else None
     if not isinstance(script, str) or not script.strip():
         return None
     if "no test specified" in script:
@@ -337,9 +340,12 @@ def _scripts_test(manifest: Path) -> str | None:
 
 
 def _phpunit_cmd(root: Path) -> list[str]:
-    """Local phpunit wins over whatever is on PATH."""
+    """Local phpunit wins over PATH — but only when it is a runnable file:
+    anything else at that path is functionally a missing runner."""
     vendor = root / "vendor" / "bin" / "phpunit"
-    return [str(vendor) if vendor.exists() else "phpunit"]
+    if vendor.is_file() and os.access(vendor, os.X_OK):
+        return [str(vendor)]
+    return ["phpunit"]
 
 
 def _missing_command_summary(output: str) -> str | None:

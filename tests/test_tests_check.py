@@ -339,7 +339,9 @@ def test_composer_and_phpunit_selection(make_repo):
     vendored = make_repo("vendored")
     (vendored / "phpunit.xml.dist").write_text("<phpunit/>\n")
     (vendored / "vendor" / "bin").mkdir(parents=True)
-    (vendored / "vendor" / "bin" / "phpunit").write_text("#!/bin/sh\n")
+    local = vendored / "vendor" / "bin" / "phpunit"
+    local.write_text("#!/bin/sh\n")
+    local.chmod(0o755)  # a runnable file — see test_phpunit_vendor_needs_an_executable_file
     assert TestsCheck()._detect(vendored) == (
         "phpunit",
         [str(vendored / "vendor" / "bin" / "phpunit")],
@@ -453,3 +455,48 @@ def test_real_suite_results_unchanged(make_repo, tmp_path, monkeypatch):
     result = run_check(bad)
     assert result.status is Status.FAIL
     assert "1 failed" in result.summary
+
+
+def test_wrong_shaped_scripts_key_never_crashes(make_repo):
+    """`scripts` as a string/list is valid JSON — it must select nothing,
+    never raise (Check contract) and never report error (gate)."""
+    for i, body in enumerate(('{"scripts": "jest"}', '{"scripts": ["test"]}')):
+        npm = make_repo(f"npm-bad-{i}")
+        (npm / "package.json").write_text(body)
+        assert TestsCheck()._detect(npm) is None
+
+        composer = make_repo(f"composer-bad-{i}")
+        (composer / "composer.json").write_text(body)
+        assert TestsCheck()._detect(composer) is None
+
+
+def test_phpunit_vendor_needs_an_executable_file(make_repo):
+    """A directory or non-executable at vendor/bin/phpunit is functionally
+    a missing runner: fall back to PATH phpunit, never error."""
+    dirmode = make_repo("phpunit-dir")
+    (dirmode / "phpunit.xml").write_text("<phpunit/>\n")
+    (dirmode / "vendor" / "bin" / "phpunit").mkdir(parents=True)
+    assert TestsCheck()._detect(dirmode) == ("phpunit", ["phpunit"])
+
+    noexec = make_repo("phpunit-noexec")
+    (noexec / "phpunit.xml").write_text("<phpunit/>\n")
+    (noexec / "vendor" / "bin").mkdir(parents=True)
+    (noexec / "vendor" / "bin" / "phpunit").write_text("#!/bin/sh\n")
+    assert TestsCheck()._detect(noexec) == ("phpunit", ["phpunit"])
+
+
+def test_mocha_counts_are_evidence_tests_ran(make_repo, tmp_path, monkeypatch):
+    """'5 passing' plus content that merely PRINTS 'No tests found' is a
+    passing suite — mocha counts must keep it out of the empty-suite warn."""
+    _stub_runner(
+        tmp_path,
+        monkeypatch,
+        "npm",
+        'printf "No tests found for config\\n5 passing (10ms)\\n"; exit 0',
+    )
+    repo = make_repo("mocha")
+    (repo / "package.json").write_text('{"scripts": {"test": "mocha"}}')
+
+    result = run_check(repo)
+    assert result.status is Status.PASS
+    assert "5 passing" in result.summary
