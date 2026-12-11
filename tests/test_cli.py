@@ -374,3 +374,26 @@ def test_no_cache_and_partial_check_runs_do_not_record(tmp_path, make_repo, monk
 
     main([str(tmp_path)])
     assert len(History(tmp_path / "cache.sqlite3").snapshots()) == 1
+
+
+def test_why_single_repo_only_usage_error_lists_candidates(tmp_path, make_repo, capsys):
+    """`why` is a drill-down: a folder of evidence blocks would be a wall
+    of text — name the candidates and point at `check`."""
+    make_repo("one")
+    make_repo("two")
+    rc = main(["why", str(tmp_path)])
+    assert rc == 2
+    err = capsys.readouterr().err
+    assert "one" in err and "two" in err
+    assert "check" in err
+
+
+def test_why_exit_contract_matches_check(tmp_path, make_repo, capsys):
+    broken = make_repo("broken")
+    (broken / "test_b.py").write_text("def test_b():\n    assert False\n")
+    assert main(["why", str(tmp_path / "broken")]) == 1
+
+    noted = make_repo("noted")
+    (noted / "file.txt").write_text("x\n")  # dirty → git note
+    assert main(["why", str(tmp_path / "noted")]) == 0
+    assert main(["why", "--strict", str(tmp_path / "noted")]) == 1

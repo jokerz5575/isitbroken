@@ -16,10 +16,10 @@ from .checks.base import Check, Status
 from .checks.ci import CI_TIMEOUT
 from .discover import discover
 from .history import History
-from .render import build_payload, render_json, render_table
+from .render import build_payload, render_json, render_table, render_why
 from .runner import run_all
 
-_COMMANDS = frozenset({"doctor", "check"})
+_COMMANDS = frozenset({"doctor", "check", "why"})
 _NO_INJECT = frozenset({"-h", "--help", "--version"})
 
 
@@ -40,10 +40,15 @@ def build_parser() -> argparse.ArgumentParser:
     check = sub.add_parser("check", help="check a single repo (or a folder of them)")
     _add_scan_args(check, default_path=None)
 
+    why = sub.add_parser("why", help="show the evidence behind one repo's verdict")
+    _add_scan_args(why, default_path=None, output_flags=False)
+
     return parser
 
 
-def _add_scan_args(parser: argparse.ArgumentParser, default_path: str | None) -> None:
+def _add_scan_args(
+    parser: argparse.ArgumentParser, default_path: str | None, *, output_flags: bool = True
+) -> None:
     if default_path is not None:
         parser.add_argument(
             "path",
@@ -53,7 +58,8 @@ def _add_scan_args(parser: argparse.ArgumentParser, default_path: str | None) ->
         )
     else:
         parser.add_argument("path", help="repo or directory to check")
-    parser.add_argument("--json", action="store_true", help="machine-readable JSON output")
+    if output_flags:
+        parser.add_argument("--json", action="store_true", help="machine-readable JSON output")
     parser.add_argument(
         "--stale-days",
         type=int,
@@ -74,11 +80,12 @@ def _add_scan_args(parser: argparse.ArgumentParser, default_path: str | None) ->
         metavar="S",
         help="per-check timeout in seconds (default: 120)",
     )
-    parser.add_argument(
-        "--attention",
-        action="store_true",
-        help="only show repos that need attention (warn/fail/error; --strict adds notes)",
-    )
+    if output_flags:
+        parser.add_argument(
+            "--attention",
+            action="store_true",
+            help="only show repos that need attention (warn/fail/error; --strict adds notes)",
+        )
     parser.add_argument(
         "--no-tests",
         action="store_true",
@@ -151,11 +158,21 @@ def _main(argv: list[str] | None = None) -> int:
         return 2
 
     if not repos:
-        if args.json:
+        if getattr(args, "json", False):
             print(render_json([], root=str(path.resolve())))
         else:
             print(f"no git repositories found under {path}", file=sys.stderr)
         return 0
+
+    if args.command == "why" and len(repos) > 1:
+        names = ", ".join(r.name for r in repos[:10])
+        extra = ", …" if len(repos) > 10 else ""
+        print(
+            f"error: why takes a single repo (found {len(repos)}: {names}{extra})"
+            " — run `check` for the overview",
+            file=sys.stderr,
+        )
+        return 2
 
     cache = None if args.no_cache else Cache()  # one store, both checks
     checks: list[Check] = [GitCheck(stale_days=args.stale_days)]
@@ -179,11 +196,13 @@ def _main(argv: list[str] | None = None) -> int:
         root_str = str(path.resolve())
         History().record(root_str, build_payload(reports, root_str))
 
-    if args.attention:
+    if getattr(args, "attention", False):
         threshold = Status.NOTE if args.strict else Status.WARN
         reports = [r for r in reports if r.status.rank >= threshold.rank]
 
-    if args.json:
+    if args.command == "why":
+        render_why(reports[0])
+    elif getattr(args, "json", False):
         print(render_json(reports, root=str(path.resolve())))
     else:
         render_table(reports, title=f"isitbroken \u00b7 {path.resolve()}")
