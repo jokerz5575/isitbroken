@@ -53,6 +53,12 @@ TEST_TIMEOUT = 120.0
 _COUNT_RE = re.compile(r"(\d+)\s+(passed|failed|errors?|skipped|xfailed|xpassed)")
 _MISSING_MODULE_RE = re.compile(r"No module named ['\"]([^'\"]+)['\"]")
 _PYTEST_MISSING = "No module named pytest"
+# "Nothing ran" markers across runners (phpunit exits 0 on them, jest
+# exits 1) — the verdict is WARN regardless of exit code (spec WP2b).
+_NO_TESTS_RE = re.compile(r"no tests (executed|found|collected)|no test files", re.I)
+# Evidence that tests did run: result lines (go prints "[no test files]"
+# for untested packages alongside real ones) or the counts above.
+_RESULT_LINE_RE = re.compile(r"^(?:ok|OK|PASS|FAIL|---)", re.M)
 # Command-not-found failures: GNU make execs the recipe directly and reports
 # `make: foo: No such file or directory` + `Error 127`; a shell recipe reports
 # `sh: 1: foo: not found` / `bash: foo: command not found`.
@@ -217,6 +223,13 @@ class TestsCheck(Check):
             not_found = _missing_command_summary(output)
             if not_found is not None:
                 return CheckResult(self.name, Status.WARN, not_found, details)
+        # "Nothing ran" is unverifiable regardless of the runner's exit code
+        # (phpunit exits 0 on empty suites, jest exits 1 on "No tests found")
+        # — but only when nothing proves tests ran: counts in the output or
+        # result lines (a go monorepo prints "[no test files]" for untested
+        # packages alongside real results).
+        if _NO_TESTS_RE.search(output) and not counts and not _RESULT_LINE_RE.search(output):
+            return CheckResult(self.name, Status.WARN, "no tests collected", details)
         if proc.returncode == 0:
             return CheckResult(self.name, Status.PASS, _counts(output) or "passed", details)
         if proc.returncode == 5:

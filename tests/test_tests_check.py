@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+
 from isitbroken.cache import Cache
 from isitbroken.checks import TestsCheck
 from isitbroken.checks.base import Repo, Status
@@ -379,3 +381,75 @@ def test_make_still_beats_ecosystem_runners(make_repo):
     (repo / "Makefile").write_text("test:\n\ttrue\n")
     (repo / "package.json").write_text('{"scripts": {"test": "jest"}}')
     assert TestsCheck()._detect(repo)[0] == "make"
+
+
+def _stub_runner(tmp_path, monkeypatch, name: str, script: str) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    stub = bin_dir / name
+    stub.write_text(f"#!/bin/sh\n{script}\n")
+    stub.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
+
+
+def test_phpunit_empty_suite_is_warn_not_pass(make_repo, tmp_path, monkeypatch):
+    """phpunit exits 0 on "No tests executed!" — a suite that verified
+    nothing must never report PASS (Review Focus 3)."""
+    _stub_runner(tmp_path, monkeypatch, "phpunit", 'echo "No tests executed!"; exit 0')
+    repo = make_repo("empty-phpunit")
+    (repo / "phpunit.xml").write_text("<phpunit/>\n")
+
+    result = run_check(repo)
+    assert result.status is Status.WARN
+    assert result.summary == "no tests collected"
+
+
+def test_jest_no_tests_found_exit_1_is_warn_not_fail(make_repo, tmp_path, monkeypatch):
+    """"No tests found" with exit 1 is unverifiable, not broken."""
+    _stub_runner(tmp_path, monkeypatch, "npm", 'echo "No tests found"; exit 1')
+    repo = make_repo("jest-none")
+    (repo / "package.json").write_text('{"scripts": {"test": "jest"}}')
+
+    result = run_check(repo)
+    assert result.status is Status.WARN
+    assert result.summary == "no tests collected"
+
+
+def test_go_no_test_files_is_warn(make_repo, tmp_path, monkeypatch):
+    _stub_runner(tmp_path, monkeypatch, "go", 'echo "?   pkg [no test files]"; exit 0')
+    repo = make_repo("go-none")
+    (repo / "go.mod").write_text("module example.com/x\n")
+
+    result = run_check(repo)
+    assert result.status is Status.WARN
+    assert result.summary == "no tests collected"
+
+
+def test_go_mixed_monorepo_is_not_empty(make_repo, tmp_path, monkeypatch):
+    """[no test files] for one package alongside real results is NOT an
+    empty run — tests ran and passed."""
+    _stub_runner(
+        tmp_path,
+        monkeypatch,
+        "go",
+        'printf "?   a [no test files]\\nok  b  0.01s\\n"; exit 0',
+    )
+    repo = make_repo("go-mixed")
+    (repo / "go.mod").write_text("module example.com/x\n")
+
+    assert run_check(repo).status is Status.PASS
+
+
+def test_real_suite_results_unchanged(make_repo, tmp_path, monkeypatch):
+    """Counts in the output mean tests ran: exit-code verdicts stand."""
+    _stub_runner(tmp_path, monkeypatch, "npm", 'echo "3 passed"; exit 0')
+    ok = make_repo("npm-ok")
+    (ok / "package.json").write_text('{"scripts": {"test": "jest"}}')
+    assert run_check(ok).status is Status.PASS
+
+    _stub_runner(tmp_path, monkeypatch, "npm", 'echo "1 failed"; exit 1')
+    bad = make_repo("npm-bad")
+    (bad / "package.json").write_text('{"scripts": {"test": "jest"}}')
+    result = run_check(bad)
+    assert result.status is Status.FAIL
+    assert "1 failed" in result.summary
