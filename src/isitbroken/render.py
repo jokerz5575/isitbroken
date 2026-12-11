@@ -265,7 +265,8 @@ def render_changes(changes: list[Change], unchanged: int, since_label: str) -> N
     console = Console()
     console.print(f"[bold]Changed[/] ({escape(since_label)})")
     for c in changes:
-        note = " · ".join(c.lines) or f"({c.kind})"
+        parts = ([c.kind] if c.kind != "changed" else []) + list(c.lines)
+        note = " · ".join(parts) or "(changed)"
         console.print(
             f"  {_status_glyph(c.before)}→{_status_glyph(c.after)} "
             f"{escape(c.repo)}  [dim]{escape(note)}[/]"

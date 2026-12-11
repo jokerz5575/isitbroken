@@ -80,7 +80,11 @@ def _diff(before: dict, after: dict) -> Change | None:
     """One Change when a shared check flipped status or moved a counter.
 
     Checks present on only one side are skipped (partial scans): a missing
-    check is never reported as a change.
+    check is never reported as a change. Because the repo-level status is
+    the worst over whatever checks ran, a set mismatch would fabricate
+    "✗→✓ fixed" transitions — so the repo-level statuses are only trusted
+    when lines from shared checks already establish a change. Counter keys
+    missing on either side are unknown, never zero.
     """
     bchecks = {
         c["name"]: c for c in before.get("checks", []) if isinstance(c, dict) and "name" in c
@@ -98,9 +102,9 @@ def _diff(before: dict, after: dict) -> Change | None:
             continue
         bc, ac = _tracked(bcheck), _tracked(acheck)
         for key in TRACKED.get(name, ()):
-            if bc.get(key, 0) != ac.get(key, 0):
-                lines.append(f"{name}: {bc.get(key, 0)} {key} → {ac.get(key, 0)} {key}")
-    if not lines and before.get("status") == after.get("status"):
+            if key in bc and key in ac and bc[key] != ac[key]:
+                lines.append(f"{name}: {bc[key]} {key} → {ac[key]} {key}")
+    if not lines:
         return None
     return Change(
         repo=str(after.get("name") or before.get("name")),
@@ -180,24 +184,29 @@ class History:
         scan are "disappeared". Sorted worst transition first.
         """
         scope = Path(scope).resolve()
+
+        def in_scope(path: str) -> bool:
+            return Path(path).resolve().is_relative_to(scope)
+
         baselines: dict[str, tuple[float, dict]] = {}
         oldest: dict[str, tuple[float, dict]] = {}
+        last_seen: dict[str, tuple[float, dict]] = {}
         for snap in self.snapshots():
             for path, entry in snap.repos.items():
-                if not Path(path).is_relative_to(scope):
+                if not in_scope(path):
                     continue
                 if snap.created_at <= cutoff:
                     if path not in baselines or snap.created_at > baselines[path][0]:
                         baselines[path] = (snap.created_at, entry)
                 if path not in oldest or snap.created_at < oldest[path][0]:
                     oldest[path] = (snap.created_at, entry)
+                if path not in last_seen or snap.created_at > last_seen[path][0]:
+                    last_seen[path] = (snap.created_at, entry)
 
         current_repos = {
             str(e["path"]): e
             for e in current.get("repos", [])
-            if isinstance(e, dict)
-            and "path" in e
-            and Path(str(e["path"])).is_relative_to(scope)
+            if isinstance(e, dict) and "path" in e and in_scope(str(e["path"]))
         }
 
         out: list[Change] = []
@@ -211,15 +220,18 @@ class History:
                         kind="appeared",
                         before=None,
                         after=entry.get("status"),
-                        lines=(),
+                        lines=("first seen now",),
                     )
                 )
             else:
                 diff = _diff(base[1], entry)
                 if diff is not None:
                     out.append(diff)
-        for path, (when, entry) in oldest.items():
+        for path, (when, _entry) in last_seen.items():
             if path not in current_repos:
+                entry = last_seen[path][1]
+                age_days = (time.time() - when) / 86400
+                timing = "last seen today" if age_days < 1 else f"last seen {int(age_days)}d ago"
                 out.append(
                     Change(
                         repo=str(entry.get("name") or path),
@@ -227,7 +239,7 @@ class History:
                         kind="disappeared",
                         before=entry.get("status"),
                         after=None,
-                        lines=(),
+                        lines=(timing,),
                     )
                 )
         out.sort(key=lambda c: max(_status_rank(c.before), _status_rank(c.after)), reverse=True)

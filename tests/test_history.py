@@ -164,3 +164,87 @@ def test_scope_filters_repos_by_path(tmp_path):
     )
     out = hist.changes(Path("/code/vigil"), cutoff=base + 10, current=current)
     assert [c.repo for c in out] == ["vigil"]
+
+
+def test_partial_scan_cannot_fake_repo_status_change(tmp_path):
+    """A scan missing checks must never fabricate a recovery (Critical).
+
+    The repo-level status is the worst over whatever checks ran, so a
+    scan without `tests` sees "fail → pass" out of thin air unless the
+    diff also suppresses the repo-status comparison for unequal sets.
+    """
+    hist = History(tmp_path / "db.sqlite3")
+    base = 1_700_000_000.0
+    hist.record(
+        "/code",
+        current_payload(
+            entry("vigil", "/code/vigil", "fail", [("git", "pass", "clean", {}), ("tests", "fail", "1 failed", {})])
+        ),
+        now=base,
+    )
+    current = current_payload(
+        entry("vigil", "/code/vigil", "pass", [("git", "pass", "clean", {})])  # tests not run
+    )
+    assert hist.changes(Path("/code"), cutoff=base + 10, current=current) == []
+
+
+def test_disappeared_reports_last_seen_status_and_age(tmp_path):
+    """A repo that vanished while broken must read as broken (its last-seen
+    state), not as whatever its oldest snapshot said."""
+    hist = History(tmp_path / "db.sqlite3")
+    base = 1_700_000_000.0
+    hist.record(
+        "/code",
+        current_payload(entry("gone", "/code/gone", "pass", [("tests", "pass", "1 passed", {})])),
+        now=base - 30 * 86400,
+    )
+    hist.record(
+        "/code",
+        current_payload(entry("gone", "/code/gone", "fail", [("tests", "fail", "1 failed", {})])),
+        now=base - 86400,
+    )
+    out = hist.changes(Path("/code"), cutoff=base - 7 * 86400, current=current_payload())
+    assert len(out) == 1
+    assert out[0].kind == "disappeared"
+    assert out[0].before == "fail"
+    assert any("last seen" in line for line in out[0].lines)
+
+
+def test_missing_counter_key_is_not_zero(tmp_path):
+    """A run without counts (timeout, missing runner) is unknown — it must
+    not read as '2 failed → 0 failed', a phantom fix."""
+    hist = History(tmp_path / "db.sqlite3")
+    base = 1_700_000_000.0
+    hist.record(
+        "/code",
+        current_payload(
+            entry("vigil", "/code/vigil", "fail", [("tests", "fail", "2 failed", {"failed": 2, "passed": 10})])
+        ),
+        now=base,
+    )
+    current = current_payload(
+        entry("vigil", "/code/vigil", "fail", [("tests", "fail", "timed out after 60s", {"timeout": True})])
+    )
+    assert hist.changes(Path("/code"), cutoff=base + 10, current=current) == []
+
+
+def test_scope_resolves_symlinked_paths(tmp_path):
+    """Reaches through symlinked paths — a silently dropped repo is the
+    Review-Focus-3 failure class (ghost answers)."""
+    real = tmp_path / "real"
+    real.mkdir()
+    (tmp_path / "link").symlink_to(real, target_is_directory=True)
+    hist = History(tmp_path / "db.sqlite3")
+    base = 1_700_000_000.0
+    hist.record(
+        "/code",
+        current_payload(
+            entry("vigil", str(tmp_path / "link" / "vigil"), "fail", [("tests", "fail", "1 failed", {})])
+        ),
+        now=base,
+    )
+    current = current_payload(
+        entry("vigil", str(tmp_path / "link" / "vigil"), "pass", [("tests", "pass", "1 passed", {})])
+    )
+    out = hist.changes(tmp_path / "link" / "vigil", cutoff=base + 10, current=current)
+    assert [c.repo for c in out] == ["vigil"]
