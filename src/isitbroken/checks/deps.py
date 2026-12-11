@@ -23,7 +23,8 @@ from .base import Check, CheckResult, MAX_SUMMARY_LEN, Repo, Status
 # Bump whenever key derivation or result semantics change.
 # v4: an audit we could not perform is a WARN, not a SKIP — v3 cached those
 #     as "skip" and would keep reporting them as nothing-to-check.
-CACHE_VERSION = "deps-v4"
+# v5: details carry outdated_names (why evidence, changes counters).
+CACHE_VERSION = "deps-v5"
 
 # pip-audit logs failures as "ERROR:pip_audit._cli:<message>"
 _LOGGER_PREFIX = re.compile(r"^ERROR:pip_audit\.\w+:")
@@ -68,6 +69,7 @@ class DepsCheck(Check):
         details: dict = {}
         if outdated is not None:
             details["outdated"] = len(outdated)
+            details["outdated_names"] = outdated
 
         if not manifests and outdated is None:
             return CheckResult(self.name, Status.SKIP, "no Python deps detected", details)

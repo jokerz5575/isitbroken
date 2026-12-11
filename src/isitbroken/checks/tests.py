@@ -24,7 +24,8 @@ from .base import Check, CheckResult, MAX_SUMMARY_LEN, Repo, Status
 #     no-tests-collected became WARN instead of FAIL
 # v3: timeout budget is part of the key
 # v4: recipe command-not-found (make/sh, Error 127) is WARN, not FAIL
-CACHE_VERSION = "tests-v4"
+# v5: details carry failed/passed counts (why evidence, changes counters)
+CACHE_VERSION = "tests-v5"
 
 # Manifests whose mtime participates in the cache key.
 DEPS_FILES = (
@@ -166,6 +167,12 @@ class TestsCheck(Check):
             duration_s=round(time.monotonic() - started, 2),
             output_tail=output[-4000:],
         )
+        counts = _count_map(output)
+        if counts:
+            # structured counts ride along as evidence (why) and
+            # change counters (changes) — set whenever a run produced any
+            details["failed"] = counts.get("failed", 0)
+            details["passed"] = counts.get("passed", 0)
         if runner == "pytest" and _PYTEST_MISSING in output:
             return CheckResult(self.name, Status.WARN, "pytest not installed", details)
         # A fresh clone whose deps aren't installed dies at collection with
@@ -313,6 +320,11 @@ def _pytest_python(root: Path) -> list[str]:
         if candidate.exists():
             return [str(candidate)]
     return [sys.executable]
+
+
+def _count_map(output: str) -> dict[str, int]:
+    """`{label: count}` from the tail of the output (last occurrence wins)."""
+    return {label: int(number) for number, label in _COUNT_RE.findall(output[-2000:])}
 
 
 def _counts(output: str) -> str:

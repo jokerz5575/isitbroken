@@ -424,3 +424,16 @@ def test_outdated_tolerates_unexpected_pip_json_shape(make_repo, monkeypatch):
 
         monkeypatch.setattr(check, "_run", fake_run)
         assert check._outdated(Repo(path=repo, name=repo.name)) is None
+
+
+def test_deps_details_carry_outdated_names(make_repo):
+    """The outdated package names ride in details so `why` can list them."""
+    result = run_check(make_repo("names"), outdated=["rich", "pip"])
+    assert result.details["outdated_names"] == ["rich", "pip"]
+
+
+def test_json_contract_still_has_outdated_count(make_repo):
+    """Additive-only guard: `outdated` stays the int count."""
+    result = run_check(make_repo("count-guard"), outdated=["rich", "pip"])
+    assert result.details["outdated"] == 2
+    assert isinstance(result.details["outdated"], int)
