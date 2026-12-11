@@ -215,9 +215,10 @@ def _summary_line(reports: list[RepoReport]) -> str:
     return " \u00b7 ".join(parts)
 
 
-def render_json(reports: list[RepoReport], *, root: str) -> str:
+def build_payload(reports: list[RepoReport], root: str) -> dict:
+    """The scan document both `render_json` and history snapshots store."""
     counts = _counts_by_status(reports)
-    payload = {
+    return {
         "tool": "isitbroken",
         "version": __version__,
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -242,4 +243,7 @@ def render_json(reports: list[RepoReport], *, root: str) -> str:
             for report in reports
         ],
     }
-    return json.dumps(payload, indent=2, default=str)
+
+
+def render_json(reports: list[RepoReport], *, root: str) -> str:
+    return json.dumps(build_payload(reports, root), indent=2, default=str)

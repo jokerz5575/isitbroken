@@ -15,7 +15,8 @@ from .checks import CiCheck, DepsCheck, GapsCheck, GitCheck, TestsCheck
 from .checks.base import Check, Status
 from .checks.ci import CI_TIMEOUT
 from .discover import discover
-from .render import render_json, render_table
+from .history import History
+from .render import build_payload, render_json, render_table
 from .runner import run_all
 
 _COMMANDS = frozenset({"doctor", "check"})
@@ -170,6 +171,13 @@ def _main(argv: list[str] | None = None) -> int:
     # batch timeout gets slack over the per-check timeout so checks classify
     # their own timeouts (FAIL) instead of the runner (ERROR)
     reports = run_all(repos, checks, jobs=args.jobs, timeout=args.timeout + 10)
+
+    # History: one snapshot per full scan, unfiltered — --attention shapes
+    # the display only, and partial (any --no-*) or --no-cache runs skip
+    # recording so history never fakes a "check disappeared" change.
+    if not args.no_cache and not (args.no_tests or args.no_deps or args.no_ci):
+        root_str = str(path.resolve())
+        History().record(root_str, build_payload(reports, root_str))
 
     if args.attention:
         threshold = Status.NOTE if args.strict else Status.WARN

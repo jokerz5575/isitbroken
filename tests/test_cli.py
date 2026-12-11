@@ -330,3 +330,47 @@ def test_real_sigint_mid_scan_exits_130_promptly(tmp_path, make_repo):
     assert proc.returncode == 130
     assert "interrupted" in err
     assert "Traceback" not in err
+
+
+def test_scan_records_unfiltered_payload_even_with_attention(
+    tmp_path, make_repo, monkeypatch
+):
+    """--attention shapes the display only — the snapshot keeps every repo.
+
+    A filtered snapshot would make later `changes` report every healthy
+    repo as disappeared (spec resolution 1).
+    """
+    from isitbroken.history import History
+
+    monkeypatch.setenv("ISITBROKEN_CACHE", str(tmp_path / "cache.sqlite3"))
+    healthy = make_repo("healthy")
+    (healthy / "README.md").write_text("# h\n")
+    (healthy / "LICENSE").write_text("Apache-2.0\n")
+    (healthy / "tests").mkdir()
+    (healthy / "tests" / "test_h.py").write_text("def test_h():\n    assert True\n")
+    broken = make_repo("broken")
+    (broken / "test_b.py").write_text("def test_b():\n    assert False\n")
+
+    rc = main(["--attention", str(tmp_path)])
+    assert rc == 1  # only the broken repo is shown, and it fails
+
+    snaps = History(tmp_path / "cache.sqlite3").snapshots()
+    assert len(snaps) == 1
+    assert {e["name"] for e in snaps[0].repos.values()} == {"healthy", "broken"}
+
+
+def test_no_cache_and_partial_check_runs_do_not_record(tmp_path, make_repo, monkeypatch):
+    """--no-cache and any --no-* run skip recording (partial verdict sets
+    would fake 'check disappeared' changes later)."""
+    from isitbroken.history import History
+
+    monkeypatch.setenv("ISITBROKEN_CACHE", str(tmp_path / "cache.sqlite3"))
+    repo = make_repo("solo")
+    (repo / "test_s.py").write_text("def test_s():\n    assert True\n")
+
+    main(["--no-cache", str(tmp_path)])
+    main(["--no-tests", str(tmp_path)])
+    assert History(tmp_path / "cache.sqlite3").snapshots() == []
+
+    main([str(tmp_path)])
+    assert len(History(tmp_path / "cache.sqlite3").snapshots()) == 1
